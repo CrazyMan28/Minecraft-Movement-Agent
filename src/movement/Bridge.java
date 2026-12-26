@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 final class Bridge {
-    record Command(String token, String action, String direction, String pace,
+    record Command(String token, String action, String direction, String pace, String plan,
                    double blocks, double yaw, double pitch, double x, double z) {}
     record Request(Command command, CompletableFuture<Object> reply, long expires) {}
 

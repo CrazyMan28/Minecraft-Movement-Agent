@@ -25,6 +25,8 @@ Direct your own Java Edition player through Codex while laying out farm rows. Th
 
 > Stop moving now.
 
+> Preview a wheat farm in front of me. If the area is clear and I have the supplies, build it and tell me when it's planted.
+
 **Take over immediately** with a movement key, a deliberate mouse turn or the pause menu. A message to Codex takes time to arrive. Releasing movement input still leaves a little momentum.
 
 ## Movement and limits
@@ -38,8 +40,16 @@ The mod supplies vanilla keyboard input for each tick and lets Minecraft handle 
 | `move(direction, blocks, pace)` | Forward, back, left or right relative to facing. Use 0.2–32 blocks and walk, sneak or sprint. Sprint forward only. |
 | `walk_to(x, z, pace)` | Turn and travel directly on level ground. Use block centers such as 12.5 and 8.5. |
 | `stop()` | Abort the current action. |
+| `plan_wheat_farm()` | Inspect a 5×3 site and hotbar without changing either. Returns the corners, water position and a one-use plan ID. |
+| `build_wheat_farm(plan)` | Use the preview within 60 seconds. Changes the terrain and consumes supplies. |
 
-Wait for `busy` to clear and check `status` and actual position after each leg. Commands never queue behind a move. Use short legs and reassess before turning a corner. The agent checks the path ahead for missing floor, magma and obstructions. It can still encounter moving hazards, ice, lag or knockback. Keep away from dangerous edges. It avoids crops, slabs and tilled soil. It cannot jump, bridge, mine, place blocks, manage inventory or plan a complete route around obstacles.
+Wait for `busy` to clear and check `status` and actual position after each leg. Commands never queue behind a move. Use short legs and reassess before turning a corner. The agent checks the path ahead for missing floor, magma and obstructions. It can still encounter moving hazards, ice, lag or knockback. Keep away from dangerous edges. It avoids crops, slabs and tilled soil. It cannot jump, bridge, build arbitrary structures or plan a complete route around obstacles.
+
+## Wheat farm
+
+Only available in a private Survival Overworld, even when multiplayer movement is enabled. Stand still near the center of a block facing the plot. The nearest row starts one block ahead. Each row extends two blocks to either side. Use flat, open, well-lit grass blocks or dirt, with dirt under the center. Put an iron shovel, a water bucket, an iron hoe and at least 14 wheat seeds in one stack on the hotbar. Leave spare tool durability.
+
+The agent selects tools, aims at each target and checks the actual hit before using it. It digs the center, pours the water, tills the surrounding blocks and plants from the back row toward the player. It verifies the result after each action. A stop or obstruction leaves partial work in place. The agent restores the original hotbar selection unless you changed it. To extend the farm, walk six blocks sideways along the clear path and repeat with fresh supplies. Crops grow normally and need manual harvesting.
 
 ## Server rules and privacy
 

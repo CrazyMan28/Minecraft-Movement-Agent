@@ -17,11 +17,15 @@ public final class Motion {
         private double progress;
 
         public Turn(double yaw, double pitch, double targetYaw, double targetPitch) {
+            this(yaw, pitch, targetYaw, targetPitch, 5);
+        }
+
+        Turn(double yaw, double pitch, double targetYaw, double targetPitch, int minimumTicks) {
             startYaw = yaw;
             startPitch = pitch;
             dy = wrap(targetYaw - yaw);
             dp = targetPitch - pitch;
-            ticks = Math.max(5, (int)Math.ceil(Math.max(Math.abs(dy), Math.abs(dp)) / 8));
+            ticks = Math.max(minimumTicks, (int)Math.ceil(Math.max(Math.abs(dy), Math.abs(dp)) / 8));
         }
 
         public void advance() {

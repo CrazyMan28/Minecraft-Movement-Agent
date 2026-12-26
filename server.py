@@ -62,6 +62,24 @@ def walk_to(x: float, z: float, pace: Pace = "walk") -> dict:
 
 
 @mcp.tool()
+def plan_wheat_farm() -> dict:
+    """Read-only preview for a 5x3 wheat patch ahead in private single-player Survival.
+    Stand near the center of a block facing a cardinal direction. Report the footprint
+    and required supplies before building. A plan expires after 60 seconds.
+    """
+    return send("farm_plan")
+
+
+@mcp.tool()
+def build_wheat_farm(plan: str) -> dict:
+    """Build only a requested wheat farm using the latest preview's plan ID.
+    Digs one block, pours water, tills and plants 14 crops using the hotbar.
+    Poll status until idle. A stop leaves any completed work in place.
+    """
+    return send("farm_build", plan=plan)
+
+
+@mcp.tool()
 def stop() -> dict:
     """Cancel movement and turning immediately. Vanilla momentum still applies."""
     return send("stop")

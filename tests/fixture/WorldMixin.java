@@ -7,6 +7,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.FarmlandBlock;
@@ -41,7 +43,7 @@ abstract class WorldMixin {
             mc.options.pauseOnLostFocus = false;
             mc.options.renderDistance().set(5);
             mc.options.simulationDistance().set(5);
-            var settings = new LevelSettings("MovementLab", GameType.SURVIVAL,
+            var settings = new LevelSettings(Files.exists(dir.resolve("farm-only")) ? "Wheat Farm Demo" : "MovementLab", GameType.SURVIVAL,
                 new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false),
                 false, WorldDataConfiguration.DEFAULT);
             mc.createWorldOpenFlows().createFreshLevel("MovementLab", settings,
@@ -56,6 +58,18 @@ abstract class WorldMixin {
             var server = mc.getSingleplayerServer();
             server.execute(() -> {
                 var level = server.overworld();
+                var lab = server.getPlayerList().getPlayers().getFirst();
+                var inventory = lab.getInventory();
+                inventory.setItem(0, new ItemStack(Items.IRON_SHOVEL));
+                inventory.setItem(1, new ItemStack(Items.WATER_BUCKET));
+                inventory.setItem(2, new ItemStack(Items.IRON_HOE));
+                boolean farmOnly = Files.exists(dir.resolve("farm-only"));
+                inventory.setItem(3, new ItemStack(Items.WHEAT_SEEDS, farmOnly ? 42 : 14));
+                if (farmOnly) {
+                    inventory.setItem(4, new ItemStack(Items.WATER_BUCKET));
+                    inventory.setItem(5, new ItemStack(Items.WATER_BUCKET));
+                    return;
+                }
                 for (int x : new int[]{-5, -4, 8, 9}) {
                     for (int z = -5; z <= 14; z++) {
                         BlockPos row = origin.offset(x, 0, z);
@@ -68,6 +82,31 @@ abstract class WorldMixin {
                 for (int x = -3; x <= 7; x++) {
                     level.setBlockAndUpdate(origin.offset(x, -1, 12), Blocks.AIR.defaultBlockState());
                     level.setBlockAndUpdate(origin.offset(x, 0, 14), Blocks.HAY_BLOCK.defaultBlockState());
+                }
+            });
+        }
+        if (Files.exists(dir.resolve("verify-farm")) && !Files.exists(dir.resolve("farm-passed"))
+            && mc.hasSingleplayerServer()) {
+            var origin = mc.player.blockPosition().below();
+            var server = mc.getSingleplayerServer();
+            server.execute(() -> {
+                var world = server.overworld();
+                int plants = 0;
+                int plots = Files.exists(dir.resolve("farm-only")) ? 3 : 1;
+                for (int i = 0; i < plots; i++) {
+                    var base = origin.west(i * 6);
+                    if (!world.getFluidState(base.north(2)).isSourceOfType(net.minecraft.world.level.material.Fluids.WATER)) return;
+                    for (int x = -2; x <= 2; x++) {
+                        for (int z = 1; z <= 3; z++) {
+                            var soil = base.offset(x, 0, -z);
+                            if (world.getBlockState(soil).is(Blocks.FARMLAND)
+                                && world.getBlockState(soil.above()).is(Blocks.WHEAT)) plants++;
+                        }
+                    }
+                }
+                if (plants == 14 * plots && !Files.exists(dir.resolve("farm-passed"))) {
+                    try { Files.createFile(dir.resolve("farm-passed")); }
+                    catch (Exception e) { throw new RuntimeException(e); }
                 }
             });
         }

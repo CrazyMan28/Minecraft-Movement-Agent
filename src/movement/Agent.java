@@ -23,6 +23,7 @@ public final class Agent implements ClientModInitializer {
     private static int ticks, settle, strides;
     private static boolean walking;
     private static float expectedYaw, expectedPitch;
+    private static Farm farm, preview;
 
     @Override public void onInitializeClient() {
         var directory = FabricLoader.getInstance().getConfigDir().resolve("movement-agent");
@@ -35,6 +36,9 @@ public final class Agent implements ClientModInitializer {
     }
 
     private static void end(String result) {
+        if (farm != null) farm.release();
+        farm = null;
+        preview = null;
         status = result;
         owner = null;
         drive = null;
@@ -46,6 +50,10 @@ public final class Agent implements ClientModInitializer {
         return drive;
     }
 
+    public static boolean digging() {
+        return farm != null && farm.digging;
+    }
+
     private static boolean ready(Minecraft mc) {
         return mc.player != null && mc.level != null && mc.player.isAlive()
             && (mc.hasSingleplayerServer() || allowMultiplayer)
@@ -54,6 +62,7 @@ public final class Agent implements ClientModInitializer {
     }
 
     public static void tick(Minecraft mc) {
+        if (preview != null && (!ready(mc) || preview.expired(mc.player))) preview = null;
         if (owner != null && (owner != mc.player || !ready(mc))) end("interrupted");
         var request = Bridge.pending.getAndSet(null);
         if (request != null && System.nanoTime() < request.expires()) {
@@ -74,6 +83,22 @@ public final class Agent implements ClientModInitializer {
         if ("status".equals(cmd.action()) || "stop".equals(cmd.action())) return snapshot(mc);
         if (owner != null) return Map.of("error", "busy, stop first");
         if (!p.onGround() || p.getAbilities().flying) return Map.of("error", "stand on solid ground");
+        if ("farm_plan".equals(cmd.action())) {
+            preview = new Farm(mc);
+            return preview.plan();
+        }
+        if ("farm_build".equals(cmd.action())) {
+            if (preview == null || !preview.begin(cmd.plan())) return Map.of("error", "Preview again. Check supplies, area and position.");
+            farm = preview;
+            preview = null;
+            owner = p;
+            expectedYaw = p.getYRot();
+            expectedPitch = p.getXRot();
+            ticks = 0;
+            status = "preparing farm";
+            return snapshot(mc);
+        }
+        preview = null;
         double yaw = p.getYRot(), pitch = p.getXRot();
         startX = p.getX();
         startZ = p.getZ();
@@ -129,6 +154,16 @@ public final class Agent implements ClientModInitializer {
             Math.abs(p.getXRot() - expectedPitch) > 1 ||
             mc.options.keyAttack.isDown() || mc.options.keyUse.isDown()) {
             end("manual input");
+            return;
+        }
+        if (farm != null) {
+            String result = farm.tick();
+            if (result != null) end(result);
+            else {
+                expectedYaw = p.getYRot();
+                expectedPitch = p.getXRot();
+                status = farm.progress();
+            }
             return;
         }
         if (turn != null) {

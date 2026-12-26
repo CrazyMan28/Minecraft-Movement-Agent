@@ -27,6 +27,8 @@ def launch():
     shutil.copy(FIXTURE, mods)
     shutil.copy(MOD, mods)
     (directory / ".fresh-movement-test").touch()
+    if os.getenv("FARM_ONLY"):
+        (directory / "farm-only").touch()
     (directory / "options.txt").write_text("""version:5023
 onboardAccessibility:false
 tutorialStep:none
