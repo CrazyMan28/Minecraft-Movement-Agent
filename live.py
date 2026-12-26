@@ -1,0 +1,79 @@
+"""Run an isolated client with an offline test identity and a fresh save."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+from build import BUILD, MOD, FIXTURE, classpath, pack
+
+
+def launch():
+    cp = classpath()
+    if "MC_ASSETS" in os.environ:
+        assets = Path(os.environ["MC_ASSETS"]).resolve()
+    else:
+        from dependencies import get_assets
+        assets = get_assets()
+    pack(Path("tests/fixture"), FIXTURE, cp, "1.0.0")
+    directory = Path(tempfile.mkdtemp(prefix="lab-", dir=BUILD))
+    mods = directory / "mods"
+    mods.mkdir()
+    if "TEST_MODS" in os.environ:
+        for jar in Path(os.environ["TEST_MODS"]).glob("*.jar"):
+            if not jar.name.startswith("movement-agent"):
+                shutil.copy(jar, mods)
+    shutil.copy(FIXTURE, mods)
+    shutil.copy(MOD, mods)
+    (directory / ".fresh-movement-test").touch()
+    (directory / "options.txt").write_text("""version:5023
+onboardAccessibility:false
+tutorialStep:none
+renderDistance:5
+graphicsPreset:"custom"
+simulationDistance:5
+maxFps:60
+pauseOnLostFocus:false
+soundCategory_master:0.0
+enableVsync:false
+preferredGraphicsBackend:"opengl"
+""")
+    print("Lab", directory, flush=True)
+    cmd = [os.environ.get("JAVA", "java"), "-Xmx3G", "-XX:StackShadowPages=32", "-XX:+PerfDisableSharedMem", "--enable-native-access=ALL-UNNAMED",
+           "--add-exports", "java.base/jdk.internal.misc=ALL-UNNAMED",
+           "-XX:+UnlockDiagnosticVMOptions", "-XX:-UseBASE64Intrinsics",
+           "-DFabricMcEmu= net.minecraft.client.main.Main ", "-cp", cp,
+           "net.fabricmc.loader.impl.launch.knot.KnotClient", "--username", "MovementLab",
+           "--accessToken", "0", "--version", "26.3", "--gameDir", str(directory),
+           "--assetsDir", str(assets), "--assetIndex", "34", "--width", "854", "--height", "480"]
+    with (directory / "client.log").open("w") as log:
+        process = subprocess.Popen(cmd, cwd=directory, stdout=log, stderr=subprocess.STDOUT)
+    return directory, process
+
+
+if __name__ == "__main__":
+    directory, process = launch()
+    try:
+        deadline = time.monotonic() + 240
+        while not (directory / "saves/MovementLab/session.lock").exists():
+            if process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError("Client did not start a movement session, exit code %s" % process.poll())
+            time.sleep(1)
+        time.sleep(8)
+        from live_checks import exercise
+        exercise(directory, process)
+    except Exception:
+        print((directory / "client.log").read_text(errors="replace")[-4500:])
+        raise
+    finally:
+        (directory / "finish").touch()
+        try:
+            code = process.wait(timeout=45)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            raise
+    if code:
+        raise RuntimeError(f"Client exited with {code}")
+    assert len(list(directory.glob("frame*.png"))) >= 3, "No usable third-person captures"
+    print("Client shut down cleanly")

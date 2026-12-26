@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "movement_agent",
+  "version": "@VERSION@",
+  "name": "Minecraft Movement Agent",
+  "description": "Local, bounded movement controls for building farms with an MCP client.",
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {"client": ["movement.Agent"]},
+  "mixins": ["movement.mixins.json"],
+  "depends": {"fabricloader": ">=0.20.1", "minecraft": "26.3", "java": ">=25"}
+}

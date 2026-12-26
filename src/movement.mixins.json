@@ -1,0 +1,4 @@
+{
+  "required": true, "package": "movement.mixin", "compatibilityLevel": "JAVA_25",
+  "client": ["TickMixin", "InputMixin"], "injectors": {"defaultRequire": 1}
+}
