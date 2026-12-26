@@ -31,7 +31,7 @@ Direct your own Java Edition player through Codex while laying out farm rows. Th
 
 ## Movement and limits
 
-The mod updates gaze after Minecraft reads mouse input on each rendered frame. It uses the player's own turn method, sensitivity and current angular velocity. The controller accelerates into a sweep, brakes near the target and keeps tracking as the player moves. Actual mouse input cancels the action. The mod never moves your desktop cursor.
+The mod updates gaze after Minecraft reads mouse input on each rendered frame. It uses the player's own turn method, sensitivity and current angular velocity. Each sweep builds speed gradually, peaks early and slows for fine adjustments. The arc and tempo vary once per sweep. Tracking a moving target keeps the current turn velocity without replaying the initial arc. Actual mouse input cancels the action. The mod never moves your desktop cursor.
 
 Walking uses vanilla directional keys and friction. The agent accounts for sideways drift and stopping distance. On longer walks the first stride overlaps the turn. Route turns start before the corner, while relative steps preserve aim for work beside a row.
 

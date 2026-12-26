@@ -253,7 +253,7 @@ final class Farm {
         var inventory = player.getInventory();
         if (!safePlayer() || selected != inventory.getSelectedSlot() || player.horizontalCollision)
             return "interrupted";
-        if (pause > 0) { pause--; return null; }
+        if (pause > 0) pause--;
         if (verify > 0 || digging) {
             if (done(steps.get(index))) {
                 if (digging) mc.gameMode.stopDestroyBlock();
@@ -263,11 +263,11 @@ final class Farm {
                 index++;
                 if (index < steps.size()) {
                     Step next = steps.get(index);
-                    // Let a change of tool or a reversal at the end of a row
-                    // breathe. Within a row, begin tracking the next block now.
+                    // The eyes can lead the feet through a reversal. Keep
+                    // aiming during tool changes, even while coasting.
                     if (stepChanged(index)) {
-                        pause = steps.get(index-1).task != next.task ? 2 : 1;
-                        return null;
+                        boolean switchTool = steps.get(index-1).task != next.task;
+                        pause = switchTool ? 3 : player.getDeltaMovement().horizontalDistance() > .08 ? 2 : 1;
                     }
                 }
             } else if (verify > 0) return ++verify > 25 ? "unconfirmed " + progress() : null;
@@ -299,8 +299,9 @@ final class Farm {
                 + (step.pos.getZ() - center.getZ()) * right.getStepZ();
         int depth = (step.pos.getX() - stand.getX()) * facing.getStepX()
                   + (step.pos.getZ() - stand.getZ()) * facing.getStepZ();
-        if (!digging) shift(col * (depth == 1 ? .88 : .66));
         face(step, hand);
+        if (pause > 0) return null;
+        if (!digging) shift(col * (depth == 1 ? .88 : .66));
         boolean water = step.task == Task.WATER;
         boolean precise = water || step.task == Task.DIG;
         if (precise && (keys != null || player.getDeltaMovement().horizontalDistance() >= .012))
