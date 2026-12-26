@@ -10,6 +10,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.SwingAnimation;
@@ -37,25 +38,44 @@ final class Farm {
     private final String id = UUID.randomUUID().toString();
     private final long expires = System.nanoTime() + 60_000_000_000L;
     private final List<Step> steps = new ArrayList<>();
-    private int index, original, selected, cooldown, verify;
-    private Motion.Turn aim;
-    private boolean approved;
+    private int index, original, selected, verify;
+    private final boolean resume;
+    private final Direction right;
+    private boolean approved, aiming, returning;
+    private double offsetX, offsetZ;
+    private int sinceClick = 100, minimumInterval, pause, returnTicks;
     boolean digging;
+    Input keys;
 
-    Farm(Minecraft mc) {
+    Farm(Minecraft mc, Bridge.Command command) {
         this.mc = mc;
         player = mc.player;
-        stand = player.blockPosition();
-        facing = player.getDirection();
-        center = stand.below().relative(facing, 2);
+        resume = command.resume();
+        if (resume) {
+            facing = switch (command.facing()) {
+                case "north" -> Direction.NORTH;
+                case "south" -> Direction.SOUTH;
+                case "west" -> Direction.WEST;
+                case "east" -> Direction.EAST;
+                default -> throw new IllegalArgumentException();
+            };
+            center = BlockPos.containing(command.x(), command.y(), command.z());
+            stand = center.above().relative(facing.getOpposite(), 2);
+        } else {
+            facing = player.getDirection();
+            stand = player.blockPosition();
+            center = stand.below().relative(facing, 2);
+        }
+        right = facing.getClockWise();
         steps.add(new Step(Task.DIG, center));
         steps.add(new Step(Task.WATER, center));
-        // Sweep rows from far to near so planted crops never hide the next hit.
+        // Restart on the side where the hoe finished. Work far to near so
+        // foreground seedlings don't hide the next target.
         for (Task task : List.of(Task.TILL, Task.PLANT)) {
             for (int row = 1; row >= -1; row--) {
                 for (int col = -2; col <= 2; col++) {
-                    var pos = center.relative(facing, row)
-                        .relative(facing.getClockWise(), row == 0 ? -col : col);
+                    int across = (row == 0) ^ (task == Task.PLANT) ? -col : col;
+                    var pos = center.relative(facing, row).relative(right, across);
                     if (!pos.equals(center)) steps.add(new Step(task, pos));
                 }
             }
@@ -66,18 +86,21 @@ final class Farm {
         return mc.player == player && mc.getSingleplayerServer() != null
             && !mc.getSingleplayerServer().isPublished() && mc.level.dimension() == Level.OVERWORLD
             && mc.gameMode.getPlayerMode() == GameType.SURVIVAL && player.onGround()
-            && !player.isUsingItem() && stand.equals(player.blockPosition())
-            && Math.abs(player.getX() - stand.getX() - .5) < .21
-            && Math.abs(player.getZ() - stand.getZ() - .5) < .21
-            && player.getDeltaMovement().horizontalDistance() < .01;
+            && !player.isUsingItem() && player.blockPosition().getY() == stand.getY()
+            && Math.abs(projection(facing)) < .47 && Math.abs(projection(right)) < 2.5;
+    }
+
+    private double projection(Direction direction) {
+        return (player.getX() - stand.getX() - .5) * direction.getStepX()
+             + (player.getZ() - stand.getZ() - .5) * direction.getStepZ();
     }
 
     private int slot(Item item, int count) {
         var inventory = player.getInventory();
         for (int i = 0; i < 9; i++) {
             var stack = inventory.getItem(i);
-            if (stack.getItem() == item && stack.getCount() >= count &&
-                (item != Items.IRON_HOE || stack.getMaxDamage() - stack.getDamageValue() > Math.min(14, 16 - index))
+            if (stack.getItem() == item && stack.getCount() >= (item == Items.WHEAT_SEEDS ? count : 1) &&
+                (item != Items.IRON_HOE || stack.getMaxDamage() - stack.getDamageValue() > count)
                 && (item != Items.IRON_SHOVEL || stack.getMaxDamage() - stack.getDamageValue() > 1)) return i;
         }
         return -1;
@@ -88,21 +111,42 @@ final class Farm {
         return block.is(Blocks.GRASS_BLOCK) || block.is(Blocks.DIRT);
     }
 
+    private boolean pending(Step step) {
+        if (step.task == Task.DIG) return soil(center);
+        return !done(step);
+    }
+
+    private int remaining(Task task) {
+        return (int)steps.stream().filter(s -> s.task == task && pending(s)).count();
+    }
+
     private String check() {
-        if (!safePlayer() || facing != player.getDirection())
-            return "Stand still at a block center in private Overworld Survival";
-        for (Task task : Task.values()) {
-            if (slot(task.item, task == Task.PLANT ? 14 : 1) < 0)
-                return "Missing hotbar supply or low durability: " + task.item;
-        }
-        if (!soil(center.below())) return "Need solid dirt under irrigation";
+        if (!safePlayer() || player.getDeltaMovement().horizontalDistance() >= .015 ||
+            (!resume && (facing != player.getDirection() || Math.abs(projection(right)) > .23
+              || Math.abs(projection(facing)) > .23)))
+            return "Stand still on the work strip in private Overworld Survival";
+        if (!soil(center.below()) || !mc.level.getBlockState(center.above()).isAir()
+            || !(soil(center) || resume && (done(steps.get(0)) || done(steps.get(1)))))
+            return "Expected a dirt base with room for one water source";
         for (Step step : steps) {
             BlockPos pos = step.pos;
-            if (!soil(pos) || !mc.level.getBlockState(pos.above()).isAir()
-                || !mc.level.getBlockState(pos.above(2)).isAir()
-                || !mc.level.getWorldBorder().isWithinBounds(pos))
-                return "Need unobstructed grass or dirt at " + pos.toShortString();
-            if (!player.isWithinBlockInteractionRange(pos, 0)) return "Outside reach";
+            if (!mc.level.getWorldBorder().isWithinBounds(pos) || !mc.level.getBlockState(pos.above(2)).isAir())
+                return "Plot obstructed at " + pos.toShortString();
+            if (pos.equals(center)) continue;
+            var above = mc.level.getBlockState(pos.above());
+            boolean tilled = mc.level.getBlockState(pos).is(Blocks.FARMLAND);
+            if (!(soil(pos) && above.isAir() || resume && tilled && (above.isAir() || above.is(Blocks.WHEAT))))
+                return "Unexpected block at " + pos.toShortString();
+        }
+        for (int col = -2; col <= 2; col++) {
+            var pos = stand.relative(right, col);
+            if (!Agent.clear(mc, pos)) return "Need a clear, level work strip beside the plot";
+        }
+        if (steps.stream().noneMatch(this::pending)) return "Already planted";
+        for (Task task : Task.values()) {
+            int needed = remaining(task);
+            if (needed > 0 && slot(task.item, needed) < 0)
+                return "Missing supply or low durability: " + task.item + " (" + needed + ")";
         }
         return null;
     }
@@ -114,7 +158,8 @@ final class Farm {
         return Map.of("possible", true, "plan", id, "facing", facing.toString(),
             "water", center.toShortString(), "firstCorner", steps.get(2).pos.toShortString(),
             "oppositeCorner", steps.getLast().pos.toShortString(),
-            "changes", "Dig one center block, pour one water bucket, till 14 blocks and plant 14 wheat seeds");
+            "changes", Map.of("dig", remaining(Task.DIG), "water", remaining(Task.WATER),
+                "till", remaining(Task.TILL), "plant", remaining(Task.PLANT)));
     }
 
     boolean expired(LocalPlayer current) {
@@ -128,6 +173,7 @@ final class Farm {
     }
 
     String progress() {
+        if (returning) return "checking farm";
         return steps.get(index).task.name() + " " + (index + 1) + "/" + steps.size();
     }
 
@@ -161,73 +207,133 @@ final class Farm {
         };
     }
 
-    private void face(Step step) {
+    private void face(Step step, Motion.Hand hand) {
         var random = ThreadLocalRandom.current();
+        if (!aiming) {
+            offsetX = random.nextDouble(-.08, .08);
+            offsetZ = random.nextDouble(-.08, .08);
+        }
         var pos = step.pos;
-        double dx = pos.getX() + .5 + random.nextDouble(-.075, .075) - player.getX();
-        double dz = pos.getZ() + .5 + random.nextDouble(-.075, .075) - player.getZ();
+        var velocity = player.getDeltaMovement();
+        double dx = pos.getX() + .5 + offsetX - player.getX() - velocity.x;
+        double dz = pos.getZ() + .5 + offsetZ - player.getZ() - velocity.z;
         double dy = player.getEyeY() - pos.getY() - switch (step.task) {
             case PLANT -> .9375;
             case WATER -> .79;
             default -> 1.0;
         };
-        aim = new Motion.Turn(player.getYRot(), player.getXRot(), Motion.bearing(dx, dz),
-            Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))), random.nextInt(3, 6));
+        double yaw = Motion.bearing(dx, dz);
+        double pitch = Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
+        if (!aiming) hand.aim(yaw, pitch, random.nextDouble(.93, 1.10));
+        else hand.track(yaw, pitch);
+        aiming = true;
     }
 
-    // Return null while active. Every step needs an observed result before moving on.
-    String tick() {
+    // Follow the row without stepping onto tilled soil. Predict where ground
+    // friction will leave us after releasing a key, then correct sideways.
+    private void shift(double target) {
+        var velocity = player.getDeltaMovement();
+        double dx = stand.getX() + .5 + target * right.getStepX() - player.getX() - velocity.x * 2.2;
+        double dz = stand.getZ() + .5 + target * right.getStepZ() - player.getZ() - velocity.z * 2.2;
+        double distance = Math.hypot(dx, dz);
+        // One more key tap would travel roughly .216 blocks. Leave a dead
+        // band wider than half a tap so adjacent ticks cannot reverse forever.
+        if (distance < (returning ? .145 : .22)) return;
+        double along = dx * right.getStepX() + dz * right.getStepZ();
+        double across = dx * facing.getStepX() + dz * facing.getStepZ();
+        double correction = Motion.limit(across * 1.8, -.45, .45);
+        double course = Motion.bearing(along * right.getStepX() + correction * facing.getStepX(),
+            along * right.getStepZ() + correction * facing.getStepZ());
+        keys = Agent.steer(mc, course, false, false, .42);
+    }
+
+    String tick(Motion.Hand hand) {
+        keys = null;
+        sinceClick++;
         var inventory = player.getInventory();
-        if (!safePlayer() || selected != inventory.getSelectedSlot()) return "interrupted";
-        Step step = steps.get(index);
-        if (cooldown > 0) { cooldown--; return null; }
+        if (!safePlayer() || selected != inventory.getSelectedSlot() || player.horizontalCollision)
+            return "interrupted";
+        if (pause > 0) { pause--; return null; }
         if (verify > 0 || digging) {
-            if (done(step)) {
+            if (done(steps.get(index))) {
                 if (digging) mc.gameMode.stopDestroyBlock();
                 digging = false;
                 verify = 0;
-                aim = null;
-                if (++index == steps.size()) {
-                    return steps.stream().skip(1).allMatch(this::done) ? "complete" : "farm changed";
+                aiming = false;
+                index++;
+                if (index < steps.size()) {
+                    Step next = steps.get(index);
+                    // Let a change of tool or a reversal at the end of a row
+                    // breathe. Within a row, begin tracking the next block now.
+                    if (stepChanged(index)) {
+                        pause = steps.get(index-1).task != next.task ? 2 : 1;
+                        return null;
+                    }
                 }
-                return null;
-            }
-            if (verify > 0) return ++verify > 25 ? "unconfirmed " + progress() : null;
+            } else if (verify > 0) return ++verify > 25 ? "unconfirmed " + progress() : null;
         }
+        while (index < steps.size() && !pending(steps.get(index))) index++;
+        if (index == steps.size()) {
+            if (!returning) {
+                returning = true;
+                hand.aim(Motion.bearing(facing.getStepX(), facing.getStepZ()), 32, .95);
+            }
+            if (++returnTicks > 60) return "work strip blocked";
+            shift(0);
+            if (keys != null || player.getDeltaMovement().horizontalDistance() >= .012
+                || hand.distance() > 1) return null;
+            if (Math.hypot(projection(right), projection(facing)) > .2) return "work strip blocked";
+            return steps.stream().skip(1).allMatch(this::done) ? "complete" : "farm changed";
+        }
+        Step step = steps.get(index);
         if (!valid(step)) return "site changed at " + progress();
-        if (aim == null) {
+        if (!aiming) {
             int next = slot(step.task.item, 1);
             if (next < 0) return "missing supply at " + progress();
+            boolean switched = selected != next;
             inventory.setSelectedSlot(selected = next);
-            face(step);
+            minimumInterval = switched ? 6 : stepChanged(index) ? 5 : 3;
         }
         if (player.getMainHandItem().getItem() != step.task.item) return "item changed";
-        if (!aim.done()) {
-            aim.advance();
-            player.setYRot(aim.yaw());
-            player.setXRot(aim.pitch());
-            if (!aim.done()) return null;
-        }
-        var hit = player.pick(player.blockInteractionRange(), 1, false);
-        if (!(hit instanceof BlockHitResult block) || hit.getType() != HitResult.Type.BLOCK)
-            return "no line of sight at " + progress();
+        int col = (step.pos.getX() - center.getX()) * right.getStepX()
+                + (step.pos.getZ() - center.getZ()) * right.getStepZ();
+        int depth = (step.pos.getX() - stand.getX()) * facing.getStepX()
+                  + (step.pos.getZ() - stand.getZ()) * facing.getStepZ();
+        if (!digging) shift(col * (depth == 1 ? .88 : .66));
+        face(step, hand);
         boolean water = step.task == Task.WATER;
-        if (water ? !block.getBlockPos().relative(block.getDirection()).equals(center)
-                  : !block.getBlockPos().equals(step.pos) || block.getDirection() != Direction.UP)
+        boolean precise = water || step.task == Task.DIG;
+        if (precise && (keys != null || player.getDeltaMovement().horizontalDistance() >= .012))
+            return null;
+        if (sinceClick < minimumInterval || hand.distance() > (precise ? .65 : 5)
+            || hand.speed() > (precise ? 20 : 150)) return null;
+        var hit = player.pick(player.blockInteractionRange(), 1, false);
+        if (!(hit instanceof BlockHitResult block) || hit.getType() != HitResult.Type.BLOCK ||
+            (water ? !block.getBlockPos().relative(block.getDirection()).equals(center)
+                   : !block.getBlockPos().equals(step.pos) || block.getDirection() != Direction.UP)) {
+            if (keys != null || !hand.settled()) return null;
             return "obstructed at " + progress();
+        }
         var mode = mc.gameMode;
-        var hand = InteractionHand.MAIN_HAND;
+        var main = InteractionHand.MAIN_HAND;
         if (step.task == Task.DIG) {
             if (!digging) mode.startDestroyBlock(step.pos, block.getDirection());
             else mode.continueDestroyBlock(step.pos, block.getDirection());
             digging = true;
         } else {
-            var result = water ? mode.useItem(player, hand) : mode.useItemOn(player, hand, block);
+            var result = water ? mode.useItem(player, main) : mode.useItemOn(player, main, block);
             if (!result.consumesAction()) return "rejected " + progress();
             verify = 1;
-            cooldown = ThreadLocalRandom.current().nextInt(1, 4);
+            sinceClick = 0;
         }
-        player.swing(hand, SwingAnimation.DEFAULT, false);
+        player.swing(main, SwingAnimation.DEFAULT, false);
         return null;
+    }
+
+    private boolean stepChanged(int next) {
+        if (next == 0) return true;
+        Step a = steps.get(next-1), b = steps.get(next);
+        return a.task != b.task || (a.pos.getX() - b.pos.getX()) * facing.getStepX()
+            + (a.pos.getZ() - b.pos.getZ()) * facing.getStepZ() != 0;
     }
 }

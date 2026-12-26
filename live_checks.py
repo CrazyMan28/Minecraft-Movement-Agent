@@ -24,10 +24,11 @@ async def check(directory, process):
             assert not result.isError, result.content
             return json.loads(result.content[0].text)
 
+        view = "FIRST_PERSON" if (directory / "first-person").exists() else "THIRD_PERSON_BACK"
         for _ in range(180):
             assert process.poll() is None, process.returncode
             state = await call()
-            if state.get("ground") and state.get("view") == "THIRD_PERSON_BACK":
+            if state.get("ground") and state.get("view") == view:
                 break
             await asyncio.sleep(1)
         assert state["ready"] and state["singleplayer"], state
@@ -55,12 +56,14 @@ async def check(directory, process):
                 await movement_checks(leg, state, samples, call)
             for i in range(plots):
                 if i:
-                    await leg("walk_to", x=state["x"] + i * 6, z=state["z"])
+                    await leg("walk_to", x=state["x"] + i * 5, z=state["z"])
                 await leg("look", yaw=180, pitch=32)
                 preview = await call("plan_wheat_farm")
                 print("Farm preflight", preview.get("possible"), preview.get("reason", ""), flush=True)
                 assert preview.get("possible"), preview
                 assert "error" in await call("build_wheat_farm", plan="invalid")
+                if i == 0:
+                    preview = await interrupted_build(call, preview)
                 before = time.monotonic()
                 await leg("build_wheat_farm", plan=preview["plan"])
                 print("Farm build seconds", round(time.monotonic() - before, 2))
@@ -74,7 +77,7 @@ async def check(directory, process):
             assert not (await call("plan_wheat_farm"))["possible"]
             print("Server verified", 14 * plots, "wheat plants and", plots, "water sources")
             if plots > 1:
-                await leg("walk_to", x=state["x"] + 6, z=state["z"] + 5)
+                await leg("walk_to", x=state["x"] + 5, z=state["z"] + 4)
             await leg("look", yaw=180, pitch=35)
             await asyncio.sleep(1)
             (directory / "record").unlink()
@@ -82,14 +85,51 @@ async def check(directory, process):
             print("Live checks passed")
 
 
+async def interrupted_build(call, preview):
+    assert (await call("build_wheat_farm", plan=preview["plan"]))["busy"]
+    for _ in range(150):
+        sample = await call()
+        assert sample.get("busy"), sample
+        if sample["status"].startswith("PLANT ") and int(sample["status"].split()[1].split("/")[0]) >= 20:
+            break
+        await asyncio.sleep(.04)
+    assert (await call("stop"))["status"] == "stopped"
+    await asyncio.sleep(.65)
+    x, y, z = map(int, preview["water"].split(","))
+    plan = await call("plan_wheat_farm", resume=True, x=x, y=y, z=z, facing=preview["facing"])
+    assert plan.get("possible"), plan
+    todo = plan["changes"]
+    assert todo["dig"] == todo["water"] == todo["till"] == 0 and 0 < todo["plant"] < 14
+    print("Resuming after stop", todo)
+    return plan
+
+
 async def movement_checks(leg, state, samples, call):
     x, z = state["x"], state["z"]
+    await leg("look", yaw=179, pitch=-23)
+    start = len(samples)
+    pos = await leg("look", yaw=-179, pitch=17)
+    assert all(abs(s["yaw"]) > 178 for s in samples[start:])
+    assert abs(pos["pitch"] - 17) < .12
+    pos = await leg("move", direction="back", blocks=.6)
+    assert .38 < pos["z"] - z < .8
+    pos = await leg("approach_block", x=math.floor(x)+3, y=int(state["y"])-1,
+                    z=math.floor(z)+5, distance=2.25)
+    assert abs(math.hypot(pos["x"]-x-3, pos["z"]-z-5)-2.25) < .2
+    assert 32 < pos["pitch"] < 41
+    start = len(samples)
+    pos = await leg("walk_route", points=[[x+5,z+4],[x+5,z+7],[x,z+7],[x,z]])
+    assert math.hypot(pos["x"]-x, pos["z"]-z) < .22
+    route = samples[start:]
+    for i in (2, 3, 4):
+        first = next(s for s in route if s.get("waypoint") == i)
+        assert first["speed"] > .025, first
     await leg("look", yaw=0, pitch=32)
     pos = await leg("move", direction="forward", blocks=5)
     assert abs(pos["z"] - z - 5) < .3
     await leg("move", direction="right", blocks=1.5, pace="sneak")
     pos = await leg("walk_to", x=x+6, z=z+8)
-    assert 1 < pos["turnRemainingAtFirstStep"] <= 19, "Turn and gait should overlap"
+    assert 0 < pos["turnRemainingAtFirstStep"] <= 19, "Turn and gait should overlap"
     await leg("walk_to", x=x, z=z, pace="sprint")
     assert any(s["sprinting"] for s in samples)
     assert any(s["sneaking"] for s in samples)

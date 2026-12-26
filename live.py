@@ -29,6 +29,8 @@ def launch():
     (directory / ".fresh-movement-test").touch()
     if os.getenv("FARM_ONLY"):
         (directory / "farm-only").touch()
+    if os.getenv("LAB_FIRST_PERSON"):
+        (directory / "first-person").touch()
     (directory / "options.txt").write_text("""version:5023
 onboardAccessibility:false
 tutorialStep:none
@@ -49,6 +51,8 @@ preferredGraphicsBackend:"opengl"
            "net.fabricmc.loader.impl.launch.knot.KnotClient", "--username", "MovementLab",
            "--accessToken", "0", "--version", "26.3", "--gameDir", str(directory),
            "--assetsDir", str(assets), "--assetIndex", "34", "--width", "854", "--height", "480"]
+    if os.getenv("LAB_HIDDEN"):
+        cmd.insert(1, "-Dmovement.lab.hidden=true")
     with (directory / "client.log").open("w") as log:
         process = subprocess.Popen(cmd, cwd=directory, stdout=log, stderr=subprocess.STDOUT)
     return directory, process

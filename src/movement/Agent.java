@@ -16,7 +16,12 @@ import net.minecraft.world.level.block.Blocks;
 public final class Agent implements ClientModInitializer {
     private static boolean allowMultiplayer;
     private static LocalPlayer owner;
-    private static Motion.Turn turn;
+    private static Motion.Hand hand;
+    private static long lastFrame;
+    private static boolean relative, approach;
+    private static double travelYaw, travelPitch, targetX, targetY, targetZ;
+    private static double[][] route;
+    private static int waypoint;
     private static Input drive;
     private static String status = "idle", direction, pace;
     private static double startX, startZ, goalX, goalZ, length, leadAngle;
@@ -38,11 +43,12 @@ public final class Agent implements ClientModInitializer {
     private static void end(String result) {
         if (farm != null) farm.release();
         farm = null;
+        route = null;
         preview = null;
         status = result;
         owner = null;
         drive = null;
-        turn = null;
+        hand = null;
     }
 
     public static Input keys(Input manual) {
@@ -84,7 +90,7 @@ public final class Agent implements ClientModInitializer {
         if (owner != null) return Map.of("error", "busy, stop first");
         if (!p.onGround() || p.getAbilities().flying) return Map.of("error", "stand on solid ground");
         if ("farm_plan".equals(cmd.action())) {
-            preview = new Farm(mc);
+            preview = new Farm(mc, cmd);
             return preview.plan();
         }
         if ("farm_build".equals(cmd.action())) {
@@ -92,8 +98,7 @@ public final class Agent implements ClientModInitializer {
             farm = preview;
             preview = null;
             owner = p;
-            expectedYaw = p.getYRot();
-            expectedPitch = p.getXRot();
+            beginView(p);
             ticks = 0;
             status = "preparing farm";
             return snapshot(mc);
@@ -102,6 +107,8 @@ public final class Agent implements ClientModInitializer {
         double yaw = p.getYRot(), pitch = p.getXRot();
         startX = p.getX();
         startZ = p.getZ();
+        approach = "approach".equals(cmd.action());
+        relative = "move".equals(cmd.action());
         walking = !"look".equals(cmd.action());
         if (!walking) {
             yaw = cmd.yaw();
@@ -109,12 +116,46 @@ public final class Agent implements ClientModInitializer {
         } else {
             pace = cmd.pace();
             if (!Set.of("walk", "sneak", "sprint").contains(pace)) return Map.of("error", "invalid pace");
-            if ("walk_to".equals(cmd.action())) {
+            if ("route".equals(cmd.action())) {
+                var points = cmd.points();
+                if (points == null || points.length < 2 || points.length > 10)
+                    return Map.of("error", "expected 2 to 10 points");
+                double x = startX, z = startZ, total = 0;
+                for (var point : points) {
+                    if (point == null || point.length != 2) return Map.of("error", "expected X/Z pair");
+                    double distance = Math.hypot(point[0] - x, point[1] - z);
+                    if (!(distance >= 1 && distance <= 32 && (total += distance) <= 64))
+                        return Map.of("error", "legs must be 1–32 blocks, 64 total");
+                    x = point[0];
+                    z = point[1];
+                }
+                direction = "forward";
+                route = points;
+                waypoint = 0;
+                goalX = points[0][0];
+                goalZ = points[0][1];
+                yaw = Motion.bearing(goalX - startX, goalZ - startZ);
+                pitch = Math.clamp(pitch * .4 + 4, -8, 18);
+            } else if (approach) {
+                direction = "forward";
+                targetX = cmd.x() + .5;
+                targetY = cmd.y() + .98;
+                targetZ = cmd.z() + .5;
+                double dx = targetX - startX, dz = targetZ - startZ;
+                double radius = Math.hypot(dx, dz);
+                if (!(cmd.blocks() >= 1.5 && cmd.blocks() <= 4 && radius >= cmd.blocks() + .2
+                    && Math.abs(targetY - p.getY()) <= 5))
+                    return Map.of("error", "invalid approach or already close");
+                yaw = Motion.bearing(dx, dz);
+                goalX = targetX - dx * cmd.blocks() / radius;
+                goalZ = targetZ - dz * cmd.blocks() / radius;
+                pitch = Math.toDegrees(Math.atan2(p.getEyeY() - targetY, radius));
+            } else if ("walk_to".equals(cmd.action())) {
                 direction = "forward";
                 goalX = cmd.x();
                 goalZ = cmd.z();
                 yaw = Motion.bearing(goalX - startX, goalZ - startZ);
-                pitch = Math.clamp(pitch, -10, 18);
+                pitch = Math.clamp(pitch * .55 + 4, -8, 18);
             } else if ("move".equals(cmd.action())) {
                 direction = cmd.direction();
                 int offset = switch (direction) {
@@ -135,10 +176,10 @@ public final class Agent implements ClientModInitializer {
                 return Map.of("error", "only sprint forward");
         }
         if (!(Math.abs(yaw) <= 1e6 && Math.abs(pitch) <= 90)) return Map.of("error", "invalid angle");
-        expectedYaw = p.getYRot();
-        expectedPitch = p.getXRot();
-        turn = new Motion.Turn(expectedYaw, expectedPitch, yaw, pitch);
-        if (Math.abs(Motion.wrap(yaw - expectedYaw)) + Math.abs(pitch - expectedPitch) < 0.05) turn = null;
+        beginView(p);
+        travelYaw = yaw;
+        travelPitch = pitch;
+        if (!relative) hand.aim(yaw, pitch, 1);
         owner = p;
         ticks = settle = strides = 0;
         leadAngle = 0;
@@ -146,59 +187,136 @@ public final class Agent implements ClientModInitializer {
         return snapshot(mc);
     }
 
+    private static void beginView(LocalPlayer p) {
+        expectedYaw = p.getYRot();
+        expectedPitch = p.getXRot();
+        hand = new Motion.Hand(expectedYaw, expectedPitch);
+        lastFrame = System.nanoTime();
+    }
+
+    // Run immediately after vanilla has consumed real mouse input. Real input
+    // always wins. Never touch the operating system cursor or physical keys.
+    public static void frame(Minecraft mc) {
+        if (owner == null) return;
+        if (owner != mc.player || !ready(mc)) { end("interrupted"); return; }
+        if (manual(mc)) { end("manual input"); return; }
+        long now = System.nanoTime();
+        hand.advance((now - lastFrame) * 1e-9);
+        lastFrame = now;
+        double scale = mc.options.sensitivity().get() * .6 + .2;
+        double unit = 8 * scale * scale * scale * .15;
+        double dx = Motion.wrap(hand.yaw() - owner.getYRot());
+        double dy = hand.pitch() - owner.getXRot();
+        // Quantize the accumulated displacement, retaining sub-count residuals.
+        if (!hand.settled()) {
+            dx = Math.rint(dx / unit) * unit;
+            dy = Math.rint(dy / unit) * unit;
+        }
+        if (dx != 0 || dy != 0) owner.turn(dx / .15, dy / .15);
+        expectedYaw = owner.getYRot();
+        expectedPitch = owner.getXRot();
+    }
+
+    private static boolean manual(Minecraft mc) {
+        return Math.abs(Motion.wrap(owner.getYRot() - expectedYaw)) > .005 ||
+            Math.abs(owner.getXRot() - expectedPitch) > .005 ||
+            mc.options.keyAttack.isDown() || mc.options.keyUse.isDown();
+    }
+
     private static void advance(Minecraft mc) {
         LocalPlayer p = owner;
         drive = null;
-        if (++ticks > 640) { end("timeout"); return; }
-        if (Math.abs(Motion.wrap(p.getYRot() - expectedYaw)) > 1 ||
-            Math.abs(p.getXRot() - expectedPitch) > 1 ||
-            mc.options.keyAttack.isDown() || mc.options.keyUse.isDown()) {
-            end("manual input");
-            return;
-        }
+        if (++ticks > 900) { end("timeout"); return; }
+        if (manual(mc)) { end("manual input"); return; }
         if (farm != null) {
-            String result = farm.tick();
+            String result = farm.tick(hand);
             if (result != null) end(result);
             else {
-                expectedYaw = p.getYRot();
-                expectedPitch = p.getXRot();
+                drive = farm.keys;
                 status = farm.progress();
             }
             return;
         }
-        if (turn != null) {
+        if (!walking) {
             status = "turning";
-            turn.advance();
-            p.setYRot(expectedYaw = turn.yaw());
-            p.setXRot(expectedPitch = turn.pitch());
-            if (turn.done()) turn = null;
-            // Lead with the gaze. Begin the stride as the view settles onto the row.
-            if (turn != null && (!walking || turn.remainingYaw() > 19 || length < 2)) return;
+            if (hand.settled()) end("complete");
+            return;
         }
-        if (!walking) { end("complete"); return; }
         if (!p.onGround() || p.horizontalCollision || p.isInWater()) { end("blocked"); return; }
         double dx = (goalX - startX) / length, dz = (goalZ - startZ) / length;
         double left = (goalX - p.getX()) * dx + (goalZ - p.getZ()) * dz;
-        double speed = p.getDeltaMovement().horizontalDistance();
-        if (settle > 0 || left <= Math.max(0.06, speed * 2.25 + 0.08)) {
-            status = "coasting";
-            if (++settle >= 7) end(Math.hypot(goalX - p.getX(), goalZ - p.getZ()) < 0.35 ? "complete" : "off course");
+        boolean corner = route != null && waypoint + 1 < route.length;
+        if (corner && left < .28) {
+            if (Math.hypot(p.getX() - goalX, p.getZ() - goalZ) > .55) { end("missed waypoint"); return; }
+            waypoint++;
+            startX = p.getX();
+            startZ = p.getZ();
+            goalX = route[waypoint][0];
+            goalZ = route[waypoint][1];
+            length = Math.hypot(goalX - startX, goalZ - startZ);
+            travelYaw = Motion.bearing(goalX - startX, goalZ - startZ);
+            hand.aim(travelYaw, travelPitch, 1);
+            advance(mc);
             return;
         }
-        for (double ahead : new double[]{0.3, 0.65, 1.0}) {
-            if (!clear(mc, BlockPos.containing(p.getX() + dx * ahead, p.getY(), p.getZ() + dz * ahead))) {
-                end("unsafe footing or obstruction");
-                return;
+        var velocity = p.getDeltaMovement();
+        double speed = velocity.horizontalDistance();
+        double drift = (p.getX() - startX) * dz - (p.getZ() - startZ) * dx;
+        double lateral = drift + 2.1 * (velocity.x * dz - velocity.z * dx);
+        if (!relative) {
+            // Smooth cross-track correction without spinning toward a point
+            // behind us as friction carries us through the last few centimetres.
+            double correction = Math.toDegrees(Math.atan2(lateral, Math.max(1.25, Math.min(4, left))));
+            double fraction = Motion.limit(1 - left / length, 0, 1);
+            double pitch = travelPitch + 3.5 * fraction * fraction;
+            double yaw = travelYaw + Motion.limit(correction, -14, 14);
+            if (corner && strides > 0 && left < 1.5) {
+                double[] next = route[waypoint + 1];
+                double bend = Motion.wrap(Motion.bearing(next[0]-goalX, next[1]-goalZ) - travelYaw);
+                yaw += Motion.limit(bend, -85, 85) * (.75 - left * .5);
             }
+            if (approach) {
+                pitch = Math.toDegrees(Math.atan2(p.getEyeY() - targetY, Math.hypot(targetX - p.getX(), targetZ - p.getZ())));
+                if (left < .7) yaw = Motion.bearing(targetX - p.getX(), targetZ - p.getZ());
+            }
+            hand.track(yaw, pitch);
+            double error = Math.abs(Motion.wrap(travelYaw - p.getYRot()));
+            if (strides == 0 && error > (length < 2 ? 9 : 19)) { status = "turning"; return; }
+            if (strides == 0) leadAngle = error;
         }
+        if (!corner && (settle > 0 || left <= Math.max(.055, speed * 2.20 + .09))) {
+            status = "coasting";
+            if (++settle >= 3 && speed < .012 && (!approach || hand.distance() < .3))
+                end(Math.hypot(goalX - p.getX(), goalZ - p.getZ()) < .35 ? "complete" : "off course");
+            return;
+        }
+        if (Math.abs(drift) > .6) { end("off course"); return; }
         status = "moving";
-        if (strides++ == 0 && turn != null) leadAngle = turn.remainingYaw();
-        drive = new Input(direction.equals("forward"), direction.equals("back"),
-            direction.equals("left"), direction.equals("right"), false,
-            pace.equals("sneak"), pace.equals("sprint") && strides > 3 && left > 1.1);
+        strides++;
+        double heading = relative ? Motion.bearing(dx, dz) : p.getYRot();
+        if (route != null) heading = travelYaw + Math.toDegrees(Math.atan2(lateral, Math.max(.8, left)));
+        boolean sprint = pace.equals("sprint") && strides > 3 && left > 1.1;
+        drive = steer(mc, heading, pace.equals("sneak"), sprint, 1);
+        if (drive == null) end("unsafe footing or obstruction");
     }
 
-    private static boolean clear(Minecraft mc, BlockPos pos) {
+    // Convert a world-space intention to the nearest real eight-way key chord.
+    // Check the actual chord, including current momentum, before applying it.
+    static Input steer(Minecraft mc, double heading, boolean sneak, boolean sprint, double ahead) {
+        var p = mc.player;
+        int chord = Math.floorMod((int)Math.round(Motion.wrap(heading - p.getYRot()) / 45), 8);
+        double angle = Math.toRadians(p.getYRot() + 45 * chord);
+        var v = p.getDeltaMovement();
+        for (double t : new double[]{.3, .65, 1}) {
+            double x = p.getX() + t * (v.x * 1.35 - ahead * Math.sin(angle));
+            double z = p.getZ() + t * (v.z * 1.35 + ahead * Math.cos(angle));
+            if (!clear(mc, BlockPos.containing(x, p.getY(), z))) return null;
+        }
+        return new Input(chord == 0 || chord == 1 || chord == 7, chord >= 3 && chord <= 5,
+            chord >= 5, chord >= 1 && chord <= 3, false, sneak, sprint && chord == 0);
+    }
+
+    static boolean clear(Minecraft mc, BlockPos pos) {
         var below = pos.below();
         var floor = mc.level.getBlockState(below);
         return floor.isCollisionShapeFullBlock(mc.level, below) && !floor.is(Blocks.MAGMA_BLOCK)
@@ -216,6 +334,7 @@ public final class Agent implements ClientModInitializer {
         data.put("z", p.getZ());
         data.put("yaw", Motion.wrap(p.getYRot()));
         data.put("turnRemainingAtFirstStep", leadAngle);
+        if (route != null) data.put("waypoint", waypoint + 1);
         data.put("pitch", p.getXRot());
         data.put("ground", p.onGround());
         data.put("speed", p.getDeltaMovement().horizontalDistance());

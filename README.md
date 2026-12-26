@@ -31,7 +31,9 @@ Direct your own Java Edition player through Codex while laying out farm rows. Th
 
 ## Movement and limits
 
-The mod supplies vanilla keyboard input for each tick and lets Minecraft handle friction, acceleration, head movement and limb animation. Turns follow an eased shortest arc. On longer walks the first step overlaps the end of the turn. Relative steps preserve aim for work beside a row. Sprinting starts after a few strides.
+The mod updates gaze after Minecraft reads mouse input on each rendered frame. It uses the player's own turn method, sensitivity and current angular velocity. The controller accelerates into a sweep, brakes near the target and keeps tracking as the player moves. Actual mouse input cancels the action. The mod never moves your desktop cursor.
+
+Walking uses vanilla directional keys and friction. The agent accounts for sideways drift and stopping distance. On longer walks the first stride overlaps the turn. Route turns start before the corner, while relative steps preserve aim for work beside a row.
 
 | Tool | Behavior |
 | --- | --- |
@@ -39,6 +41,8 @@ The mod supplies vanilla keyboard input for each tick and lets Minecraft handle 
 | `look(yaw, pitch)` | Absolute degrees. South is 0, east −90, west 90 and north ±180. Positive pitch looks down. |
 | `move(direction, blocks, pace)` | Forward, back, left or right relative to facing. Use 0.2–32 blocks and walk, sneak or sprint. Sprint forward only. |
 | `walk_to(x, z, pace)` | Turn and travel directly on level ground. Use block centers such as 12.5 and 8.5. |
+| `walk_route(points)` | Follow 2–10 absolute X/Z waypoints without stopping between legs. Allow a block of clearance at corners. Each leg is 1–32 blocks and the route can total up to 64. |
+| `approach_block(x, y, z, distance)` | Walk toward the top of a block while tracking it, stopping 1.5–4 blocks away horizontally. Does not interact with it. |
 | `stop()` | Abort the current action. |
 | `plan_wheat_farm()` | Inspect a 5×3 site and hotbar without changing either. Returns the corners, water position and a one-use plan ID. |
 | `build_wheat_farm(plan)` | Use the preview within 60 seconds. Changes the terrain and consumes supplies. |
@@ -49,7 +53,11 @@ Wait for `busy` to clear and check `status` and actual position after each leg. 
 
 Only available in a private Survival Overworld, even when multiplayer movement is enabled. Stand still near the center of a block facing the plot. The nearest row starts one block ahead. Each row extends two blocks to either side. Use flat, open, well-lit grass blocks or dirt, with dirt under the center. Put an iron shovel, a water bucket, an iron hoe and at least 14 wheat seeds in one stack on the hotbar. Leave spare tool durability.
 
-The agent selects tools, aims at each target and checks the actual hit before using it. It digs the center, pours the water, tills the surrounding blocks and plants from the back row toward the player. It verifies the result after each action. A stop or obstruction leaves partial work in place. The agent restores the original hotbar selection unless you changed it. To extend the farm, walk six blocks sideways along the clear path and repeat with fresh supplies. Crops grow normally and need manual harvesting.
+Keep a five-block-wide work strip clear alongside the closest row. The agent steps along that strip, switches tools, tracks each target and checks the actual hit before using it. It digs the center, pours water and tills the surrounding soil. It plants from the far row toward the player, starting on the side where the hoe finished. It checks each result and restores the original hotbar selection unless you changed it. To connect more plots, walk five blocks sideways along the strip and repeat with fresh supplies. Crops grow normally and need manual harvesting.
+
+### Resume an interrupted plot
+
+Save the water coordinates and facing returned by the preview. A stop leaves completed work in place. Stand on the same work strip in the same world and ask Codex to resume using those coordinates. For example, call `plan_wheat_farm(resume=True, x=8, y=-61, z=2, facing="north")` for a north-facing plot whose water block is at (8, −61, 2). Check the returned counts and pass the new plan ID to `build_wheat_farm`. The preview inspects the blocks again and only requires the supplies for the remaining steps. It accepts an excavated center, existing irrigation, farmland and wheat. Unexpected crops or obstructions stop the build. Nothing resumes automatically.
 
 ## Server rules and privacy
 
@@ -68,7 +76,7 @@ java -ea -cp build MotionTest
 python live.py
 ```
 
-The live test launches a separate, muted Fabric client with a local test identity. It creates a new flat world under a unique `build/lab-*` directory, plants rows, opens a trench and uses the real stdio MCP protocol. Expect offline account warnings. Inspect `trace.jsonl`, `frame*.png` and `client.log` locally. Never publish lab directories. For private compatibility testing, set `TEST_MODS` to a trusted directory of JARs and optionally `MC_ASSETS` to the launcher's assets directory. No existing saves, account tokens or profile settings are required.
+The live test launches a separate, muted Fabric client with a local test identity. It creates a new flat world under a unique `build/lab-*` directory, plants rows, opens a trench and uses the real stdio MCP protocol. It exercises a short step, angle wrapping, a block approach, a continuous route, walking, sprinting, sneaking, stopping, a ledge and interrupted planting. Expect offline account warnings. Set `LAB_HIDDEN=1` for offscreen rendering, `LAB_FIRST_PERSON=1` to check the player view or `FARM_ONLY=1` for three connected plots. Run `python tests/measure.py build/lab-EXAMPLE` with a completed lab directory for frame and motion measurements. Inspect `trace.jsonl`, `frame*.png` and `client.log` locally. Never publish lab directories. For private compatibility testing, set `TEST_MODS` to a trusted directory of JARs and optionally `MC_ASSETS` to the launcher's assets directory. No existing saves, account tokens or profile settings are required.
 
 GitHub-hosted jobs build and test pull requests and main pushes. Every successful main build, including a merged PR, creates a uniquely tagged development prerelease with the JAR and SHA-256 checksum. The graphics test runs independently. Check its result before installing. Only the release job can write repository contents. For a private runner, run the same commands in a trusted private project on a reviewed commit. Never route untrusted public pull requests to that machine.
 

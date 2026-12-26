@@ -62,11 +62,39 @@ def walk_to(x: float, z: float, pace: Pace = "walk") -> dict:
 
 
 @mcp.tool()
-def plan_wheat_farm() -> dict:
+def walk_route(points: list[tuple[float, float]]) -> dict:
+    """Walk a continuous route of 2–10 absolute [x,z] points on clear flat ground.
+    Turns begin before intermediate points. Leave a block of clearance at bends.
+    Each leg is 1–32 blocks, 64 total. Stop and verify results with status."""
+    if not 2 <= len(points) <= 10 or not all(
+        math.isfinite(v) and abs(v) <= 30_000_000 for point in points for v in point
+    ):
+        raise ValueError("Supply 2–10 finite X/Z pairs")
+    return send("route", points=points, pace="walk")
+
+
+@mcp.tool()
+def approach_block(x: int, y: int, z: int, distance: float = 2.4) -> dict:
+    """Approach a visible block along a clear level path. Ease the gaze onto its top
+    and stop 1.5 to 4 blocks away horizontally. Does not change any blocks."""
+    if not 1.5 <= distance <= 4:
+        raise ValueError("Stand-off distance must be 1.5 to 4 blocks")
+    return send("approach", x=x, y=y, z=z, blocks=distance, pace="walk")
+
+
+@mcp.tool()
+def plan_wheat_farm(resume: bool = False, x: int | None = None, y: int | None = None,
+                    z: int | None = None, facing: Literal["north", "south", "east", "west"] | None = None) -> dict:
     """Read-only preview for a 5x3 wheat patch ahead in private single-player Survival.
     Stand near the center of a block facing a cardinal direction. Report the footprint
-    and required supplies before building. A plan expires after 60 seconds.
+    and required supplies before building. A plan expires after 60 seconds. For
+    resume, use the original water block X/Y/Z and facing from the last preview.
+    Stand on the same clear strip beside the plot. Existing wheat will be preserved.
     """
+    if resume:
+        if None in (x, y, z, facing):
+            raise ValueError("Resume needs the original water coordinates and facing")
+        return send("farm_plan", resume=True, x=x, y=y, z=z, facing=facing)
     return send("farm_plan")
 
 

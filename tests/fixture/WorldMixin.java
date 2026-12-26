@@ -31,6 +31,17 @@ abstract class WorldMixin {
     @Unique private int movementFrames;
     @Unique private int age;
     @Unique private boolean planted;
+    @Unique private final StringBuilder movementSamples = new StringBuilder();
+
+    @Inject(method = "renderFrame", at = @At("HEAD"))
+    private void sampleView(boolean render, CallbackInfo ci) {
+        Minecraft mc = (Minecraft)(Object)this;
+        if (!planted || mc.player == null || movementSamples.length() > 4_000_000) return;
+        var p = mc.player;
+        movementSamples.append(System.nanoTime()).append(',').append(p.getX()).append(',')
+            .append(p.getZ()).append(',').append(p.getYRot()).append(',').append(p.getXRot())
+            .append(',').append(p.getInventory().getSelectedSlot()).append('\n');
+    }
 
     @Inject(method = "tick", at = @At("TAIL"))
     private void testWorld(CallbackInfo ci) {
@@ -51,7 +62,8 @@ abstract class WorldMixin {
                 registry -> registry.getOrThrow(WorldPresets.FLAT).value().createWorldDimensions(), title);
         }
         if (!requested || mc.player == null || mc.gui.screen() != null) return;
-        mc.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+        mc.options.setCameraType(Files.exists(dir.resolve("first-person"))
+            ? CameraType.FIRST_PERSON : CameraType.THIRD_PERSON_BACK);
         if (!planted && mc.player.onGround() && mc.hasSingleplayerServer()) {
             planted = true;
             BlockPos origin = mc.player.blockPosition();
@@ -94,7 +106,7 @@ abstract class WorldMixin {
                 int plants = 0;
                 int plots = Files.exists(dir.resolve("farm-only")) ? 3 : 1;
                 for (int i = 0; i < plots; i++) {
-                    var base = origin.west(i * 6);
+                    var base = origin.west(i * 5);
                     if (!world.getFluidState(base.north(2)).isSourceOfType(net.minecraft.world.level.material.Fluids.WATER)) return;
                     for (int x = -2; x <= 2; x++) {
                         for (int z = 1; z <= 3; z++) {
@@ -111,10 +123,13 @@ abstract class WorldMixin {
             });
         }
         if (Files.exists(dir.resolve("finish"))) {
+            try { Files.writeString(dir.resolve("frames.csv"), movementSamples); }
+            catch (Exception e) { throw new RuntimeException(e); }
             mc.stop();
             return;
         }
-        if (++age % 2 == 0 && Files.exists(dir.resolve("record")) && movementFrames < 1200) {
+        if (++age % (Files.exists(dir.resolve("first-person")) ? 1 : 2) == 0
+            && Files.exists(dir.resolve("record")) && movementFrames < 1200) {
             Path frame = dir.resolve("frame%04d.png".formatted(movementFrames++));
             Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), image -> {
                 java.util.concurrent.CompletableFuture.runAsync(() -> {

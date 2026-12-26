@@ -19,7 +19,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 final class Bridge {
     record Command(String token, String action, String direction, String pace, String plan,
-                   double blocks, double yaw, double pitch, double x, double z) {}
+                   double blocks, double yaw, double pitch, double x, double z,
+                   double y, boolean resume, String facing, double[][] points) {}
     record Request(Command command, CompletableFuture<Object> reply, long expires) {}
 
     private static final Gson JSON = new Gson();

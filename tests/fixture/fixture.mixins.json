@@ -1,4 +1,4 @@
 {
   "required": true, "package": "fixture", "compatibilityLevel": "JAVA_25",
-  "client": ["WorldMixin"], "injectors": {"defaultRequire": 1}
+  "client": ["WorldMixin", "HiddenMixin"], "injectors": {"defaultRequire": 1}
 }
