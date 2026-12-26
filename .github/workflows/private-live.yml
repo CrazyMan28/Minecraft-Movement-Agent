@@ -1,0 +1,40 @@
+name: Private compatibility test
+on:
+  workflow_call:
+    inputs:
+      commit:
+        description: Reviewed full commit SHA from the public project
+        type: string
+        required: true
+      runner_label:
+        description: Existing private Linux runner label
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    if: github.event.repository.private && github.event_name == 'workflow_dispatch' && github.ref_protected
+    runs-on: [self-hosted, linux, "${{ inputs.runner_label }}"]
+    timeout-minutes: 20
+    steps:
+      - name: Require an immutable revision
+        env:
+          REVISION: ${{ inputs.commit }}
+        run: '[[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]'
+        shell: bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: CrazyMan28/Minecraft-Movement-Agent
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Build and test on the private machine
+        shell: bash
+        run: |
+          python3 -m venv .venv
+          source .venv/bin/activate
+          python -m pip install -r requirements.txt
+          python build.py
+          javac -d build tests/MotionTest.java src/movement/Motion.java
+          java -ea -cp build MotionTest
+          xvfb-run -a python -u live.py

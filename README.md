@@ -63,3 +63,5 @@ The live test launches a separate, muted Fabric client with a local test identit
 GitHub-hosted jobs build and test pull requests and main pushes. Every successful main build, including a merged PR, creates a uniquely tagged development prerelease with the JAR and SHA-256 checksum. The graphics test runs independently. Check its result before installing. Only the release job can write repository contents. For a private runner, run the same commands in a trusted private project on a reviewed commit. Never route untrusted public pull requests to that machine.
 
 An independent community project, unaffiliated with Mojang or Microsoft.
+
+The optional [private compatibility workflow](.github/workflows/private-live.yml) accepts calls from a manually dispatched workflow on a protected branch in a private repository. Pin the reusable workflow to a reviewed SHA, pass that SHA as `commit` and supply an existing private Linux runner label as `runner_label`. The runner needs JDK 25, Python 3.12 with venv, Xvfb and OpenGL. The job uploads no artifacts and does not register runners. It stays inactive for this public repository's pushes and pull requests.

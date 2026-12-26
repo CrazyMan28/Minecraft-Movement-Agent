@@ -57,6 +57,10 @@ if __name__ == "__main__":
     try:
         deadline = time.monotonic() + 240
         while not (directory / "saves/MovementLab/session.lock").exists():
+            log = (directory / "client.log").read_text(errors="replace")
+            if all("Failed to create backend " + api in log for api in ("Vulkan", "OpenGL")):
+                process.kill()
+                raise RuntimeError("No supported graphics backend")
             if process.poll() is not None or time.monotonic() > deadline:
                 raise RuntimeError("Client did not start a movement session, exit code %s" % process.poll())
             time.sleep(1)
@@ -71,8 +75,9 @@ if __name__ == "__main__":
         try:
             code = process.wait(timeout=45)
         except subprocess.TimeoutExpired:
-            process.terminate()
-            raise
+            process.kill()
+            process.wait()
+            raise RuntimeError("Client did not shut down") from None
     if code:
         raise RuntimeError(f"Client exited with {code}")
     assert len(list(directory.glob("frame*.png"))) >= 3, "No usable third-person captures"
