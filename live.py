@@ -29,6 +29,8 @@ def launch():
     (directory / ".fresh-movement-test").touch()
     if os.getenv("FARM_ONLY"):
         (directory / "farm-only").touch()
+        if os.environ["FARM_ONLY"] in ("east", "south", "west"):
+            (directory / os.environ["FARM_ONLY"]).touch()
     if os.getenv("LAB_FIRST_PERSON"):
         (directory / "first-person").touch()
     (directory / "options.txt").write_text("""version:5023

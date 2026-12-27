@@ -52,15 +52,29 @@ async def check(directory, process):
 
         with (directory / "trace.jsonl").open("w") as trace:
             plots = 3 if (directory / "farm-only").exists() else 1
+            facing = next((d for d in ("east", "south", "west") if (directory/d).exists()), "north")
+            yaw, dx, dz = {"east": (-90, 0, 1), "south": (0, -1, 0),
+                           "west": (90, 0, -1), "north": (180, 1, 0)}[facing]
+            def angle(s):
+                return abs((s["yaw"] - yaw + 180) % 360 - 180)
             if plots == 1:
                 await movement_checks(leg, state, samples, call)
             for i in range(plots):
                 if i:
-                    await leg("walk_to", x=state["x"] + i * 5, z=state["z"])
-                await leg("look", yaw=180, pitch=32)
+                    start_leg = len(samples)
+                    x, z = state["x"] + i * 5 * dx, state["z"] + i * 5 * dz
+                    arrived = await leg("walk_to", x=x, z=z, facing=facing)
+                    assert angle(arrived) < 5, arrived
+                    assert math.hypot(arrived["x"]-x, arrived["z"]-z) < .23, arrived
+                    assert any(s["speed"] > .04 and angle(s) < 15
+                               for s in samples[start_leg:]), "Expected to face the field before stopping"
+                else:
+                    await leg("look", yaw=yaw, pitch=32)
                 preview = await call("plan_wheat_farm")
                 print("Farm preflight", preview.get("possible"), preview.get("reason", ""), flush=True)
                 assert preview.get("possible"), preview
+                a, b = (list(map(int, preview[key].split(","))) for key in ("firstCorner", "oppositeCorner"))
+                assert sorted([abs(a[0]-b[0]), abs(a[2]-b[2])]) == [2, 4]
                 assert "error" in await call("build_wheat_farm", plan="invalid")
                 if i == 0:
                     preview = await interrupted_build(call, preview)
@@ -77,8 +91,9 @@ async def check(directory, process):
             assert not (await call("plan_wheat_farm"))["possible"]
             print("Server verified", 14 * plots, "wheat plants and", plots, "water sources")
             if plots > 1:
-                await leg("walk_to", x=state["x"] + 5, z=state["z"] + 4)
-            await leg("look", yaw=180, pitch=35)
+                await leg("walk_to", x=state["x"] + 5*dx - 4*dz, z=state["z"] + 5*dz + 4*dx,
+                          facing=facing)
+            await leg("look", yaw=yaw, pitch=35)
             await asyncio.sleep(1)
             (directory / "record").unlink()
             await asyncio.sleep(3)
@@ -129,7 +144,7 @@ async def movement_checks(leg, state, samples, call):
     assert abs(pos["z"] - z - 5) < .3
     await leg("move", direction="right", blocks=1.5, pace="sneak")
     pos = await leg("walk_to", x=x+6, z=z+8)
-    assert 0 < pos["turnRemainingAtFirstStep"] <= 19, "Turn and gait should overlap"
+    assert 20 < pos["turnRemainingAtFirstStep"] <= 70, "Start walking through the turn"
     await leg("walk_to", x=x, z=z, pace="sprint")
     assert any(s["sprinting"] for s in samples)
     assert any(s["sneaking"] for s in samples)

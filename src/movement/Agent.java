@@ -19,6 +19,7 @@ public final class Agent implements ClientModInitializer {
     private static Motion.Hand hand;
     private static long lastFrame;
     private static boolean relative, approach;
+    private static Double workYaw;
     private static double travelYaw, travelPitch, targetX, targetY, targetZ;
     private static double[][] route;
     private static int waypoint;
@@ -105,6 +106,7 @@ public final class Agent implements ClientModInitializer {
         }
         preview = null;
         double yaw = p.getYRot(), pitch = p.getXRot();
+        workYaw = null;
         startX = p.getX();
         startZ = p.getZ();
         approach = "approach".equals(cmd.action());
@@ -156,6 +158,15 @@ public final class Agent implements ClientModInitializer {
                 goalZ = cmd.z();
                 yaw = Motion.bearing(goalX - startX, goalZ - startZ);
                 pitch = Math.clamp(pitch * .55 + 4, -8, 18);
+                if (cmd.facing() != null) {
+                    workYaw = switch (cmd.facing()) {
+                        case "north" -> 180.0;
+                        case "south" -> 0.0;
+                        case "west" -> 90.0;
+                        case "east" -> -90.0;
+                        default -> throw new IllegalArgumentException();
+                    };
+                }
             } else if ("move".equals(cmd.action())) {
                 direction = cmd.direction();
                 int offset = switch (direction) {
@@ -179,7 +190,8 @@ public final class Agent implements ClientModInitializer {
         beginView(p);
         travelYaw = yaw;
         travelPitch = pitch;
-        if (!relative) hand.aim(yaw, pitch, 1);
+        if (workYaw != null) focusWork(length, true);
+        else if (!relative) hand.aim(yaw, pitch, 1);
         owner = p;
         ticks = settle = strides = 0;
         leadAngle = 0;
@@ -221,6 +233,20 @@ public final class Agent implements ClientModInitializer {
         return Math.abs(Motion.wrap(owner.getYRot() - expectedYaw)) > .005 ||
             Math.abs(owner.getXRot() - expectedPitch) > .005 ||
             mc.options.keyAttack.isDown() || mc.options.keyUse.isDown();
+    }
+
+    // Look along the strip, then into the work area before our feet stop.
+    // An adjacent site can be reached with diagonal and strafe keys alone.
+    private static void focusWork(double left, boolean begin) {
+        double lead = Motion.limit((left - .85) / 2.7, 0, 1);
+        lead *= lead * (3 - 2 * lead);
+        double angle = Motion.wrap(travelYaw - workYaw);
+        double glance = Motion.limit(angle, -46, 46);
+        double far = Motion.limit((left - 5) / 3, 0, 1);
+        double yaw = workYaw + lead * (glance + far * (angle - glance));
+        double pitch = 38 - lead * (14 + 9 * far);
+        if (begin) hand.aim(yaw, pitch, 1);
+        else hand.track(yaw, pitch);
     }
 
     private static void advance(Minecraft mc) {
@@ -279,14 +305,17 @@ public final class Agent implements ClientModInitializer {
                 pitch = Math.toDegrees(Math.atan2(p.getEyeY() - targetY, Math.hypot(targetX - p.getX(), targetZ - p.getZ())));
                 if (left < .7) yaw = Motion.bearing(targetX - p.getX(), targetZ - p.getZ());
             }
-            hand.track(yaw, pitch);
+            if (workYaw != null) focusWork(left, false);
+            else hand.track(yaw, pitch);
             double error = Math.abs(Motion.wrap(travelYaw - p.getYRot()));
-            if (strides == 0 && error > (length < 2 ? 9 : 19)) { status = "turning"; return; }
+            if (strides == 0 && (workYaw == null ? error > (length < 2 ? 9 : 70)
+                    : hand.distance() > 39)) { status = "turning"; return; }
             if (strides == 0) leadAngle = error;
         }
         if (!corner && (settle > 0 || left <= Math.max(.055, speed * 2.20 + .09))) {
             status = "coasting";
-            if (++settle >= 3 && speed < .012 && (!approach || hand.distance() < .3))
+            if (++settle >= 3 && speed < .012 && (!approach || hand.distance() < .3)
+                && (workYaw == null || hand.distance() < 1))
                 end(Math.hypot(goalX - p.getX(), goalZ - p.getZ()) < .35 ? "complete" : "off course");
             return;
         }
@@ -294,7 +323,10 @@ public final class Agent implements ClientModInitializer {
         status = "moving";
         strides++;
         double heading = relative ? Motion.bearing(dx, dz) : p.getYRot();
-        if (route != null) heading = travelYaw + Math.toDegrees(Math.atan2(lateral, Math.max(.8, left)));
+        if (!relative) {
+            double lookAhead = workYaw == null ? Math.max(.65, left) : Math.max(.30, left - .6);
+            heading = travelYaw + Math.toDegrees(Math.atan2(lateral, lookAhead));
+        }
         boolean sprint = pace.equals("sprint") && strides > 3 && left > 1.1;
         drive = steer(mc, heading, pace.equals("sneak"), sprint, 1);
         if (drive == null) end("unsafe footing or obstruction");

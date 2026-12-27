@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
@@ -105,12 +106,16 @@ abstract class WorldMixin {
                 var world = server.overworld();
                 int plants = 0;
                 int plots = Files.exists(dir.resolve("farm-only")) ? 3 : 1;
+                Direction facing = Files.exists(dir.resolve("east")) ? Direction.EAST
+                    : Files.exists(dir.resolve("south")) ? Direction.SOUTH
+                    : Files.exists(dir.resolve("west")) ? Direction.WEST : Direction.NORTH;
+                Direction right = facing.getClockWise();
                 for (int i = 0; i < plots; i++) {
-                    var base = origin.west(i * 5);
-                    if (!world.getFluidState(base.north(2)).isSourceOfType(net.minecraft.world.level.material.Fluids.WATER)) return;
+                    var base = origin.relative(right, -i * 5);
+                    if (!world.getFluidState(base.relative(facing, 2)).isSourceOfType(net.minecraft.world.level.material.Fluids.WATER)) return;
                     for (int x = -2; x <= 2; x++) {
                         for (int z = 1; z <= 3; z++) {
-                            var soil = base.offset(x, 0, -z);
+                            var soil = base.relative(right, x).relative(facing, z);
                             if (world.getBlockState(soil).is(Blocks.FARMLAND)
                                 && world.getBlockState(soil.above()).is(Blocks.WHEAT)) plants++;
                         }

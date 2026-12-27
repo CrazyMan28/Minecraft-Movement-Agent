@@ -52,13 +52,16 @@ def move(direction: Direction, blocks: float, pace: Pace = "walk") -> dict:
 
 
 @mcp.tool()
-def walk_to(x: float, z: float, pace: Pace = "walk") -> dict:
+def walk_to(x: float, z: float, pace: Pace = "walk",
+            facing: Literal["north", "south", "east", "west"] | None = None) -> dict:
     """Turn and travel directly to nearby absolute X/Z on clear, flat ground (32 blocks max).
+    For a work site, specify facing to look toward the next row while walking.
+    Between adjacent plots walk five blocks sideways with the same facing, skip a separate look.
     Plan short legs around obstacles with status. Poll until idle and verify arrival.
     """
     if not all(math.isfinite(v) and abs(v) <= 30_000_000 for v in (x, z)):
         raise ValueError("Invalid destination")
-    return send("walk_to", x=x, z=z, pace=pace)
+    return send("walk_to", x=x, z=z, pace=pace, facing=facing)
 
 
 @mcp.tool()

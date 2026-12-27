@@ -28,7 +28,7 @@ public class MotionTest {
                 while (!hand.settled()) {
                     hand.advance(1.0 / fps);
                     double step = Math.abs(hand.yaw() - before);
-                    assert step * fps <= 421 : step;
+                    assert step * fps <= 760 : step;
                     peak = Math.max(peak, step);
                     before = hand.yaw();
                     assert ++frame < fps * 1.3 : angle;
@@ -36,6 +36,9 @@ public class MotionTest {
                 assert Math.abs(Motion.wrap(before - angle)) < .1;
                 assert Math.abs(hand.pitch() - 28) < .1;
                 assert peak > Math.abs(Motion.wrap(angle)) / frame;
+                // A quick turn should slow into a short correction, never
+                // spend half a second easing through the last few degrees.
+                assert frame <= Math.ceil(fps * .76) : frame + " frames at " + fps;
             }
             var hand = new Motion.Hand(179, 85, random);
             hand.aim(-179, 90, 1);

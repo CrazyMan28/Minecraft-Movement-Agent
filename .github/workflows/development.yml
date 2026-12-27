@@ -73,6 +73,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render -noreset" sh -ec 'glxinfo -B && python -u live.py'
+          python tests/measure.py --check build/lab-*
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build

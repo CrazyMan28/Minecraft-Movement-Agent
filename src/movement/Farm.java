@@ -43,6 +43,8 @@ final class Farm {
     private final Direction right;
     private boolean approved, aiming, returning;
     private double offsetX, offsetZ;
+    private int rowStart = -1;
+    private double rowDepth, rowLead, clickWindow;
     private int sinceClick = 100, minimumInterval, pause, returnTicks;
     boolean digging;
     Input keys;
@@ -69,12 +71,24 @@ final class Farm {
         right = facing.getClockWise();
         steps.add(new Step(Task.DIG, center));
         steps.add(new Step(Task.WATER, center));
+        // Start on the side the player is already lined up with. A partial
+        // planting run starts at the other end of the tilling pass.
+        double look = Motion.wrap(player.getYRot() - Motion.bearing(facing.getStepX(), facing.getStepZ()));
+        double side = projection(right) + (resume ? 0 : 3 * Math.sin(Math.toRadians(look)));
+        boolean mirror = side > 0;
+        if (resume && !pending(steps.get(1))) {
+            boolean needsHoe = false;
+            for (int row = -1; row <= 1; row++)
+                for (int col = -2; col <= 2; col++)
+                    if (soil(center.relative(facing, row).relative(right, col))) needsHoe = true;
+            if (!needsHoe) mirror = side < 0;
+        }
         // Restart on the side where the hoe finished. Work far to near so
         // foreground seedlings don't hide the next target.
         for (Task task : List.of(Task.TILL, Task.PLANT)) {
             for (int row = 1; row >= -1; row--) {
                 for (int col = -2; col <= 2; col++) {
-                    int across = (row == 0) ^ (task == Task.PLANT) ? -col : col;
+                    int across = (row == 0) ^ (task == Task.PLANT) ^ mirror ? -col : col;
                     var pos = center.relative(facing, row).relative(right, across);
                     if (!pos.equals(center)) steps.add(new Step(task, pos));
                 }
@@ -156,8 +170,8 @@ final class Farm {
         if (issue != null) return Map.of("possible", false, "reason", issue);
         approved = true;
         return Map.of("possible", true, "plan", id, "facing", facing.toString(),
-            "water", center.toShortString(), "firstCorner", steps.get(2).pos.toShortString(),
-            "oppositeCorner", steps.getLast().pos.toShortString(),
+            "water", center.toShortString(), "firstCorner", center.relative(facing).relative(right, -2).toShortString(),
+            "oppositeCorner", center.relative(facing, -1).relative(right, 2).toShortString(),
             "changes", Map.of("dig", remaining(Task.DIG), "water", remaining(Task.WATER),
                 "till", remaining(Task.TILL), "plant", remaining(Task.PLANT)));
     }
@@ -229,6 +243,53 @@ final class Farm {
         aiming = true;
     }
 
+    // Hold a strafe across a run of soil. Let new squares pass under the
+    // crosshair instead of flicking at each one and counter-turning as we walk.
+    private boolean sweep(Step step, int col, int depth, Motion.Hand hand) {
+        int start = index;
+        while (!stepChanged(start)) start--;
+        int end = index;
+        while (end + 1 < steps.size() && !stepChanged(end + 1)) end++;
+        int direction = Integer.signum(column(steps.get(end)) - column(steps.get(start)));
+        var random = ThreadLocalRandom.current();
+        boolean entering = start != rowStart;
+        if (entering) {
+            rowStart = start;
+            rowDepth = random.nextDouble(-.12, .12);
+            rowLead = random.nextDouble(-.045, .14);
+        }
+        if (!aiming) clickWindow = random.nextDouble(.19, .37);
+        double along = projection(right);
+        double forward = projection(facing);
+        double gap = col - along;
+        boolean aligning = index == start && direction * gap < -.35;
+        // On entry, or after resuming at a gap, glance down the row.
+        // While passing over soil the feet do most of the aiming.
+        double lead = rowLead * direction + Motion.limit(forward * .45, -.09, .09) * direction;
+        double across = lead + Motion.limit(gap * .26, -.45, .45)
+                              * Motion.limit((Math.abs(gap) - .5) / 1.25, 0, 1);
+        double ahead = depth - forward + rowDepth;
+        double height = player.getEyeY() - step.pos.getY() - (step.task == Task.PLANT ? .9375 : 1);
+        double yaw = Motion.bearing(facing.getStepX(), facing.getStepZ())
+                   + Math.toDegrees(Math.atan2(across, ahead));
+        double pitch = Math.toDegrees(Math.atan2(height, Math.hypot(across, ahead)));
+        if (entering) hand.aim(yaw, pitch, random.nextDouble(.92, 1.07));
+        else hand.track(yaw, pitch);
+        aiming = true;
+        if (pause > 0) return false;
+        // Brake for the end of a pass, a missing confirmation or a late click.
+        // Keep the key down between adjacent blocks, including across water.
+        boolean late = direction * gap < -.18;
+        double destination = aligning || late || index == end ? col : column(steps.get(end));
+        shift(destination * .97);
+        return Math.abs(gap - across) < clickWindow || (keys == null && Math.abs(gap) < .46);
+    }
+
+    private int column(Step step) {
+        return (step.pos.getX() - center.getX()) * right.getStepX()
+             + (step.pos.getZ() - center.getZ()) * right.getStepZ();
+    }
+
     // Follow the row without stepping onto tilled soil. Predict where ground
     // friction will leave us after releasing a key, then correct sideways.
     private void shift(double target) {
@@ -295,17 +356,16 @@ final class Farm {
             minimumInterval = switched ? 6 : stepChanged(index) ? 5 : 3;
         }
         if (player.getMainHandItem().getItem() != step.task.item) return "item changed";
-        int col = (step.pos.getX() - center.getX()) * right.getStepX()
-                + (step.pos.getZ() - center.getZ()) * right.getStepZ();
         int depth = (step.pos.getX() - stand.getX()) * facing.getStepX()
                   + (step.pos.getZ() - stand.getZ()) * facing.getStepZ();
-        face(step, hand);
-        if (pause > 0) return null;
-        if (!digging) shift(col * (depth == 1 ? .88 : .66));
         boolean water = step.task == Task.WATER;
         boolean precise = water || step.task == Task.DIG;
-        if (precise && (keys != null || player.getDeltaMovement().horizontalDistance() >= .012))
-            return null;
+        if (precise) {
+            face(step, hand);
+            if (pause > 0) return null;
+            if (!digging) shift(0);
+            if (keys != null || player.getDeltaMovement().horizontalDistance() >= .012) return null;
+        } else if (!sweep(step, column(step), depth, hand)) return null;
         if (sinceClick < minimumInterval || hand.distance() > (precise ? .65 : 5)
             || hand.speed() > (precise ? 20 : 150)) return null;
         var hit = player.pick(player.blockInteractionRange(), 1, false);

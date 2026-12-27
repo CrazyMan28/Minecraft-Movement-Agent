@@ -31,7 +31,7 @@ Direct your own Java Edition player through Codex while laying out farm rows. Th
 
 ## Movement and limits
 
-The mod updates gaze after Minecraft reads mouse input on each rendered frame. It uses the player's own turn method, sensitivity and current angular velocity. Each sweep builds speed gradually, peaks early and slows for fine adjustments. The arc and tempo vary once per sweep. Tracking a moving target keeps the current turn velocity without replaying the initial arc. Actual mouse input cancels the action. The mod never moves your desktop cursor.
+The mod updates gaze after Minecraft reads mouse input on each rendered frame. It uses the player's own turn method, sensitivity and current angular velocity. A turn from rest combines a quick swipe with a small finishing adjustment. The arc and tempo vary once per swipe. Tracking a moving target keeps the current turn velocity without replaying the initial arc. Actual mouse input cancels the action. The mod never moves your desktop cursor.
 
 Walking uses vanilla directional keys and friction. The agent accounts for sideways drift and stopping distance. On longer walks the first stride overlaps the turn. Route turns start before the corner, while relative steps preserve aim for work beside a row.
 
@@ -40,7 +40,7 @@ Walking uses vanilla directional keys and friction. The agent accounts for sidew
 | `status()` | Position, yaw, pitch, motion, perspective and a 7×7 footing map. North is up, the player is at the center. A dot means full support with two air blocks above. Avoid #. |
 | `look(yaw, pitch)` | Absolute degrees. South is 0, east −90, west 90 and north ±180. Positive pitch looks down. |
 | `move(direction, blocks, pace)` | Forward, back, left or right relative to facing. Use 0.2–32 blocks and walk, sneak or sprint. Sprint forward only. |
-| `walk_to(x, z, pace)` | Turn and travel directly on level ground. Use block centers such as 12.5 and 8.5. |
+| `walk_to(x, z, pace, facing)` | Turn and travel directly on level ground. Use block centers such as 12.5 and 8.5. Optionally set facing to north, south, east or west to look toward a work area before stopping. |
 | `walk_route(points)` | Follow 2–10 absolute X/Z waypoints without stopping between legs. Allow a block of clearance at corners. Each leg is 1–32 blocks and the route can total up to 64. |
 | `approach_block(x, y, z, distance)` | Walk toward the top of a block while tracking it, stopping 1.5–4 blocks away horizontally. Does not interact with it. |
 | `stop()` | Abort the current action. |
@@ -53,7 +53,9 @@ Wait for `busy` to clear and check `status` and actual position after each leg. 
 
 Only available in a private Survival Overworld, even when multiplayer movement is enabled. Stand still near the center of a block facing the plot. The nearest row starts one block ahead. Each row extends two blocks to either side. Use flat, open, well-lit grass blocks or dirt, with dirt under the center. Put an iron shovel, a water bucket, an iron hoe and at least 14 wheat seeds in one stack on the hotbar. Leave spare tool durability.
 
-Keep a five-block-wide work strip clear alongside the closest row. The agent steps along that strip, switches tools, tracks each target and checks the actual hit before using it. It digs the center, pours water and tills the surrounding soil. It plants from the far row toward the player, starting on the side where the hoe finished. It checks each result and restores the original hotbar selection unless you changed it. To connect more plots, walk five blocks sideways along the strip and repeat with fresh supplies. Crops grow normally and need manual harvesting.
+Keep a five-block-wide work strip clear alongside the closest row. The agent digs the center and pours water. It lines up with a row, holds a sideways movement key and uses the hoe as the soil passes under the crosshair. It plants from the far row toward the player, starting on the side where the hoe finished. It checks each hit and result and restores the original hotbar selection unless you changed it. Crops grow normally and need manual harvesting.
+
+For another plot, move five blocks sideways with the same facing and preview again. From X 10.5 Z 8.5 facing north, for example, use `walk_to(x=15.5, z=8.5, facing="north")`. This lets the agent look toward the next patch on the way over. Check the arrival position and supplies before building.
 
 ### Resume an interrupted plot
 
@@ -77,6 +79,8 @@ python live.py
 ```
 
 The live test launches a separate, muted Fabric client with a local test identity. It creates a new flat world under a unique `build/lab-*` directory, plants rows, opens a trench and uses the real stdio MCP protocol. It exercises a short step, angle wrapping, a block approach, a continuous route, walking, sprinting, sneaking, stopping, a ledge and interrupted planting. Expect offline account warnings. Set `LAB_HIDDEN=1` for offscreen rendering, `LAB_FIRST_PERSON=1` to check the player view or `FARM_ONLY=1` for three connected plots. Run `python tests/measure.py build/lab-EXAMPLE` with a completed lab directory for frame and motion measurements. Inspect `trace.jsonl`, `frame*.png` and `client.log` locally. Never publish lab directories. For private compatibility testing, set `TEST_MODS` to a trusted directory of JARs and optionally `MC_ASSETS` to the launcher's assets directory. No existing saves, account tokens or profile settings are required.
+
+To rotate the three-plot test, use `FARM_ONLY=east`, `south` or `west`. The default faces north. The measurement script reports how far the player walked and the total horizontal camera rotation during each hoe pass.
 
 GitHub-hosted jobs build and test pull requests and main pushes. Every successful main build, including a merged PR, creates a uniquely tagged development prerelease with the JAR and SHA-256 checksum. The graphics test runs independently. Check its result before installing. Only the release job can write repository contents. For a private runner, run the same commands in a trusted private project on a reviewed commit. Never route untrusted public pull requests to that machine.
 

@@ -21,8 +21,42 @@ public final class Motion {
     public static final class Hand {
         private double yaw, pitch, vy, vp;
         private final RandomGenerator variation;
-        private double targetYaw, targetPitch, bend, reach, remaining, skew, ramp;
-        private double rate = 28, peak = 360;
+        private double targetYaw, targetPitch, rate = 28;
+        private Stroke stroke;
+        private double strokeY, strokeP;
+
+        // A mouse swipe from rest has a finite length. Leave some of it to
+        // the fingers, which can finish the correction as the wrist slows.
+        private static final class Stroke {
+            final double y, p, arc, duration, trim, delay, skew;
+            double time, leftY, leftP;
+
+            Stroke(double y, double p, double pace, RandomGenerator random) {
+                this.y = leftY = y;
+                this.p = leftP = p;
+                double length = Math.hypot(y, p);
+                duration = Math.max(length / 365, (.125 + length * .00225) / pace);
+                trim = Math.min(4.5 / length, random.nextDouble(.008, .06));
+                delay = random.nextDouble(.68, .94);
+                arc = Math.min(3.1, Math.abs(y) * .045) * random.nextDouble(-.8, 1);
+                skew = random.nextDouble(.04, .26);
+            }
+
+            private static double ease(double t) {
+                t = limit(t, 0, 1);
+                return t * t * t * (10 + t * (6 * t - 15));
+            }
+
+            void advance(double dt) {
+                time += dt;
+                double t = Math.min(1, time / duration);
+                double gross = ease(t + skew * t * (1 - t));
+                double fine = ease((time - delay * duration) / .134);
+                double remaining = (1 - gross) * (1 - trim) + (1 - fine) * trim;
+                leftY = y * remaining;
+                leftP = p * remaining + arc * 4 * gross * (1 - gross);
+            }
+        }
 
         public Hand(double yaw, double pitch) {
             this(yaw, pitch, ThreadLocalRandom.current());
@@ -35,19 +69,19 @@ public final class Motion {
         }
 
         public void aim(double y, double p, double tempo) {
+            vy += strokeY;
+            vp += strokeP;
+            strokeY = strokeP = 0;
+            stroke = null;
             track(y, p);
-            reach = distance();
+            double reach = distance();
             // Sample once per stroke. Keep fine work tight and give broad
             // turns more latitude in tempo, curvature and time to peak.
             double sweep = limit((reach - 6) / 74, 0, 1);
             double pace = limit(tempo * (1 + sweep * variation.nextDouble(-.10, .10)), .85, 1.15);
             rate = pace * (27 - 5 * sweep);
-            peak = limit(pace * (240 + 1.4 * reach), 230, 415);
-            bend = Math.min(3.2, Math.abs(wrap(y - yaw)) * .042)
-                    * variation.nextDouble(-.72, 1.0);
-            skew = variation.nextDouble(.02, .16) * sweep;
-            remaining = 1;
-            ramp = speed() < 3 ? 0 : 1;
+            if (reach >= 8 && speed() < 3)
+                stroke = new Stroke(wrap(y - yaw), targetPitch - pitch, pace, variation);
         }
 
         public void track(double y, double p) {
@@ -59,7 +93,7 @@ public final class Motion {
             return Math.hypot(wrap(targetYaw - yaw), targetPitch - pitch);
         }
 
-        public double speed() { return Math.hypot(vy, vp); }
+        public double speed() { return Math.hypot(vy + strokeY, vp + strokeP); }
         public double yaw() { return yaw; }
         public double pitch() { return pitch; }
         public boolean settled() { return distance() < .08 && speed() < 3; }
@@ -69,32 +103,30 @@ public final class Motion {
             int n = Math.max(1, (int)Math.ceil(dt * 240));
             double h = dt / n;
             for (int i = 0; i < n; i++) {
-                double y = wrap(targetYaw - yaw);
-                // Only the initial stroke curves. A moving target must never
-                // restart that stroke as its distance from the aim increases.
-                remaining = Math.min(remaining, limit((distance() - .1) / Math.max(1, reach), 0, 1));
-                double fraction = remaining;
-                double p = targetPitch - pitch - 4 * bend * fraction * (1 - fraction);
-                double omega = rate;
-                // Limit input acceleration, not the angle itself. The braking
-                // part of a flick can then flow directly into fine tracking.
-                double ay = omega * (omega * y - 2 * vy);
-                double ap = .93 * omega * (.93 * omega * p - 2 * vp);
-                ramp = Math.min(1, ramp + h / .038);
-                double scale = Math.min(1, 5500 / Math.max(1, Math.hypot(ay, ap)))
-                               * ramp * ramp * (3 - 2 * ramp);
+                // Pursue only what changed since the swipe began. Walking
+                // moves the target without extending the original swipe.
+                double leftY = stroke == null ? 0 : stroke.leftY;
+                double leftP = stroke == null ? 0 : stroke.leftP;
+                double y = wrap(targetYaw - yaw - leftY);
+                double p = targetPitch - pitch - leftP;
+                double ay = rate * (rate * y - 2 * vy);
+                double ap = .93 * rate * (.93 * rate * p - 2 * vp);
+                double scale = Math.min(1, 5500 / Math.max(1, Math.hypot(ay, ap)));
                 vy += h * ay * scale;
                 vp += h * ap * scale;
-                // A long turn reaches peak speed near its middle. A flat
-                // velocity ceiling would make the central arc a constant pan.
-                double phase = fraction - .5 - skew;
-                double envelope = peak * (1 - 1.35 * phase * phase);
-                double cap = Math.min(1, Math.min(envelope, Math.sqrt(8200 * Math.hypot(y, p))) /
-                                      Math.max(.001, speed()));
+                double cap = Math.min(1, Math.min(400, Math.sqrt(8200 * Math.hypot(y, p))) /
+                                      Math.max(.001, Math.hypot(vy, vp)));
                 vy *= cap;
                 vp *= cap;
-                yaw += h * vy;
-                pitch = limit(pitch + h * vp, -90, 90);
+                strokeY = strokeP = 0;
+                if (stroke != null && h > 0) {
+                    stroke.advance(h);
+                    strokeY = (leftY - stroke.leftY) / h;
+                    strokeP = (leftP - stroke.leftP) / h;
+                    if (stroke.leftY == 0 && stroke.leftP == 0) stroke = null;
+                }
+                yaw += h * (vy + strokeY);
+                pitch = limit(pitch + h * (vp + strokeP), -90, 90);
             }
         }
     }
