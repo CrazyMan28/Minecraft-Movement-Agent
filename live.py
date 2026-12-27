@@ -27,6 +27,8 @@ def launch():
     shutil.copy(FIXTURE, mods)
     shutil.copy(MOD, mods)
     (directory / ".fresh-movement-test").touch()
+    if os.getenv("AUTO_FARM"):
+        (directory / "coop").touch()
     if os.getenv("FARM_ONLY"):
         (directory / "farm-only").touch()
         if os.environ["FARM_ONLY"] in ("east", "south", "west"):
@@ -61,7 +63,15 @@ preferredGraphicsBackend:"opengl"
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--demo", action="store_true", help="Build the automatic coop in a new visible world and leave it open")
+    demo = parser.parse_args().demo
+    if demo:
+        os.environ["AUTO_FARM"] = "1"
+        os.environ.pop("LAB_HIDDEN", None)
     directory, process = launch()
+    leave_open = False
     try:
         deadline = time.monotonic() + 240
         while not (directory / "saves/MovementLab/session.lock").exists():
@@ -73,19 +83,29 @@ if __name__ == "__main__":
                 raise RuntimeError("Client did not start a movement session, exit code %s" % process.poll())
             time.sleep(1)
         time.sleep(8)
-        from live_checks import exercise
+        if os.getenv("AUTO_FARM"):
+            from coop_checks import exercise
+        else:
+            from live_checks import exercise
         exercise(directory, process)
+        if demo:
+            (directory / "demo-complete").touch()
+            leave_open = True
     except Exception:
         print((directory / "client.log").read_text(errors="replace")[-4500:])
         raise
     finally:
-        (directory / "finish").touch()
-        try:
-            code = process.wait(timeout=45)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-            raise RuntimeError("Client did not shut down") from None
+        if not leave_open:
+            (directory / "finish").touch()
+            try:
+                code = process.wait(timeout=45)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise RuntimeError("Client did not shut down") from None
+    if leave_open:
+        print("Demo complete. The client is available for manual testing.")
+        raise SystemExit(0)
     if code:
         raise RuntimeError(f"Client exited with {code}")
     assert len(list(directory.glob("frame*.png"))) >= 3, "No usable third-person captures"

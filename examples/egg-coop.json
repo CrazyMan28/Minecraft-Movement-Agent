@@ -1,0 +1,10 @@
+[
+  [0,0,-1,"barrel","up"],
+  [0,0,0,"hopper[facing=north]","south"],
+  [-1,0,-1,"stripped_spruce_log"], [1,0,-1,"stripped_spruce_log"],
+  [1,0,0,"glass"], [-1,0,0,"glass"],
+  [-1,0,1,"stripped_spruce_log"], [0,0,1,"glass"], [1,0,1,"stripped_spruce_log"],
+  [-1,1,-1,"stripped_spruce_log"], [0,1,-1,"oak_fence"], [1,1,-1,"stripped_spruce_log"],
+  [1,1,0,"oak_fence"], [-1,1,0,"oak_fence"],
+  [-1,1,1,"stripped_spruce_log"], [0,1,1,"oak_fence"], [1,1,1,"stripped_spruce_log"]
+]

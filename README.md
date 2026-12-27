@@ -1,6 +1,6 @@
 # Minecraft Movement Agent
 
-Direct your own Java Edition player through Codex while laying out farm rows. The Fabric client mod reads local requests from a Python MCP server. Codex interprets your instructions, checks the ground, chooses short moves and checks where you landed.
+Direct your Java Edition player through Codex while building structures and farms. The Fabric client mod reads local requests from a Python MCP server. Codex can inspect individual blocks, follow a schematic, walk to the next work area and resume unfinished construction.
 
 **Minecraft 26.3 · Fabric Loader 0.20.1 · Java 25 · Python 3.12 · MIT**
 
@@ -47,7 +47,38 @@ Walking uses vanilla directional keys and friction. The agent accounts for sidew
 | `plan_wheat_farm()` | Inspect a 5×3 site and hotbar without changing either. Returns the corners, water position and a one-use plan ID. |
 | `build_wheat_farm(plan)` | Use the preview within 60 seconds. Changes the terrain and consumes supplies. |
 
-Wait for `busy` to clear and check `status` and actual position after each leg. Commands never queue behind a move. Use short legs and reassess before turning a corner. The agent checks the path ahead for missing floor, magma and obstructions. It can still encounter moving hazards, ice, lag or knockback. Keep away from dangerous edges. It avoids crops, slabs and tilled soil. It cannot jump, bridge, build arbitrary structures or plan a complete route around obstacles.
+Wait for `busy` to clear and check `status` and actual position after each leg. Commands never queue behind a move. Use short legs and reassess before turning a corner. The agent checks the path ahead for missing floor, magma and obstructions. It can still encounter moving hazards, ice, lag or knockback. Keep away from dangerous edges. It avoids crops, slabs and tilled soil. It cannot jump, bridge or plan a complete route around obstacles.
+
+## Building from blocks and schematics
+
+Use a private single-player world and put the materials on your hotbar. Update the Python dependencies and restart the MCP server when upgrading. Try asking Codex to do the following.
+
+> Preview the egg coop three blocks north of my feet. Check the footprint and supplies. If the ground is clear, build it and tell me where the output goes.
+
+> Preview my cottage.litematic at X 10, Y 64, Z 18. Show me the first layer before placing anything.
+
+| Tool | What it does |
+| --- | --- |
+| `inspect_block(x,y,z)` | Reads the block ID, properties and hotbar materials. Coordinates must be loaded and within 64 blocks. |
+| `place_block(x,y,z,block,face)` | Places a single block in air. The optional face is the **support's** clicked face. Poll status to completion. |
+| `plan_schematic(x,y,z,filename=...)` | Reads a layout and returns a page with the absolute positions, total materials for the page, bounds and a one-use plan. Inspect the site separately. |
+| `build_schematic(plan,walk=False)` | Executes that page, verifies results and reports the first failure. Enable walking only on safe level ground. A change of stance uses a checked straight path of at most eight blocks. |
+
+Use a trusted file inside the profile's `schematics` directory. Supported inputs are Sponge v2/v3 `.schem`, Litematica `.litematic` regions, Java single-palette structure `.nbt` and ordered JSON. The origin is the minimum corner for Sponge and Java structures. Litematica retains region offsets relative to the schematic origin. Air and structure void are skipped. The reader ignores entities, command text, inventory contents and other block entity data. Limits are 8 MiB compressed and expanded, one million grid cells and 32,768 non-air blocks. NBT layouts start on the lowest layer. Use `start` and `count` to page through a build, following the returned `next` value. A page defaults to 64 blocks and can contain up to 128.
+
+Instead of a file, pass `blocks` with ordered rows of relative X, Y, Z, block ID and optional support face. This example connects a hopper to the south face of a barrel.
+
+```json
+[[0,0,-1,"barrel","up"], [0,0,0,"hopper[facing=north]","south"]]
+```
+
+Plans expire after five minutes and are tied to the current world session. To resume, preview the same source, page and origin again. Correct blocks are skipped. Occupied positions, unavailable supplies, a blocked view or incompatible orientation can stop work. The player must have a reachable support and a placeable block item. Prepare scaffolding, refill the hotbar and change viewing angle as necessary. The builder doesn't excavate, load containers, rotate layouts, handle every multi-block or redstone state, place fluids from a schematic or automatically bring animals. Neighbor-dependent states may require a custom order or manual finishing.
+
+### Automatic egg coop
+
+Use `example:egg-coop.json` as the filename. Stand three blocks south of the origin, which is the hopper at foot level. Supply one barrel, one hopper, three glass, eight stripped spruce logs and four oak fences. Bring chickens into the pen when complete. The hopper transfers eggs to the barrel on the north side. The farm keeps working in a ticking world without Codex.
+
+For a fresh demonstration after building the JAR, run `python live.py --demo`. The lab supplies materials and stocks three chickens after verifying the enclosure. It shortens their first laying timers, checks that an egg reaches the barrel, imports a generated Sponge wall with two lanterns and leaves the client open. Use `AUTO_FARM=1` with regular `python live.py` for an automated run that exits. The demo fixture is excluded from the mod JAR.
 
 ## Wheat farm
 

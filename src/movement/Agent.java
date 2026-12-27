@@ -30,6 +30,10 @@ public final class Agent implements ClientModInitializer {
     private static boolean walking;
     private static float expectedYaw, expectedPitch;
     private static Farm farm, preview;
+    private static Placement placement;
+    private static LocalPlayer sessionOwner;
+    private static Object sessionLevel;
+    private static String session;
 
     @Override public void onInitializeClient() {
         var directory = FabricLoader.getInstance().getConfigDir().resolve("movement-agent");
@@ -42,6 +46,8 @@ public final class Agent implements ClientModInitializer {
     }
 
     private static void end(String result) {
+        if (placement != null) placement.release();
+        placement = null;
         if (farm != null) farm.release();
         farm = null;
         route = null;
@@ -69,6 +75,11 @@ public final class Agent implements ClientModInitializer {
     }
 
     public static void tick(Minecraft mc) {
+        if (sessionOwner != mc.player || sessionLevel != mc.level) {
+            sessionOwner = mc.player;
+            sessionLevel = mc.level;
+            session = java.util.UUID.randomUUID().toString();
+        }
         if (preview != null && (!ready(mc) || preview.expired(mc.player))) preview = null;
         if (owner != null && (owner != mc.player || !ready(mc))) end("interrupted");
         var request = Bridge.pending.getAndSet(null);
@@ -89,7 +100,26 @@ public final class Agent implements ClientModInitializer {
         LocalPlayer p = mc.player;
         if ("status".equals(cmd.action()) || "stop".equals(cmd.action())) return snapshot(mc);
         if (owner != null) return Map.of("error", "busy, stop first");
+        if (cmd.session() != null && (!cmd.session().equals(session) || !Placement.allowed(mc)))
+            return Map.of("error", "world changed");
         if (!p.onGround() || p.getAbilities().flying) return Map.of("error", "stand on solid ground");
+        if ("inspect".equals(cmd.action()) || "place".equals(cmd.action())) {
+            if (!Placement.allowed(mc)) return Map.of("error", "private single-player world required");
+            if ("inspect".equals(cmd.action())) return Placement.inspect(mc, cmd, session);
+            if (!session.equals(cmd.session())) return Map.of("error", "world changed");
+            Placement next = new Placement(mc, cmd);
+            if (next.matches()) return Map.of("status", "already placed");
+            String issue = next.check();
+            if (issue != null) return Map.of("error", issue, "stance",
+                issue.startsWith("need a reachable") ? next.approach() : Map.of());
+            preview = null;
+            placement = next;
+            owner = p;
+            beginView(p);
+            ticks = 0;
+            status = "lining up";
+            return snapshot(mc);
+        }
         if ("farm_plan".equals(cmd.action())) {
             preview = new Farm(mc, cmd);
             return preview.plan();
@@ -254,6 +284,15 @@ public final class Agent implements ClientModInitializer {
         drive = null;
         if (++ticks > 900) { end("timeout"); return; }
         if (manual(mc)) { end("manual input"); return; }
+        if (placement != null) {
+            String result = placement.tick(hand);
+            if (result != null) end(result);
+            else {
+                drive = placement.keys();
+                status = placement.progress();
+            }
+            return;
+        }
         if (farm != null) {
             String result = farm.tick(hand);
             if (result != null) end(result);
