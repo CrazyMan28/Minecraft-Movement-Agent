@@ -81,9 +81,8 @@ abstract class WorldMixin {
                 if (coop != null) {
                     inventory.setItem(0, new ItemStack(Items.BARREL));
                     inventory.setItem(1, new ItemStack(Items.HOPPER));
-                    inventory.setItem(2, new ItemStack(Items.GLASS, 3));
-                    inventory.setItem(3, new ItemStack(Items.STRIPPED_SPRUCE_LOG, 8));
-                    inventory.setItem(4, new ItemStack(Items.OAK_FENCE, 4));
+                    inventory.setItem(2, new ItemStack(Items.GLASS, 8));
+                    inventory.setItem(3, new ItemStack(Items.STRIPPED_SPRUCE_LOG, 9));
                     inventory.setItem(5, new ItemStack(Items.STONE_BRICKS, 8));
                     inventory.setItem(6, new ItemStack(Items.LANTERN, 2));
                     return;
@@ -124,10 +123,12 @@ abstract class WorldMixin {
                 for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) {
                     if (x == 0 && z == 0) continue;
                     boolean corner = x*z != 0;
-                    if (!world.getBlockState(coop.offset(x,1,z)).is(corner ? Blocks.STRIPPED_SPRUCE_LOG : Blocks.OAK_FENCE)) return;
+                    if (!world.getBlockState(coop.offset(x,1,z)).is(corner ? Blocks.STRIPPED_SPRUCE_LOG : Blocks.GLASS)) return;
                     if (!world.getBlockState(coop.offset(x,0,z)).is(corner ? Blocks.STRIPPED_SPRUCE_LOG :
                         z == -1 ? Blocks.BARREL : Blocks.GLASS)) return;
                 }
+                if (!world.getBlockState(coop.above(2)).is(Blocks.GLASS)
+                    || !world.getBlockState(coop.north().above(2)).is(Blocks.STRIPPED_SPRUCE_LOG)) return;
                 // Supply test livestock only after the player completes the pen.
                 // Speed up the first lay. Drops and transport are entirely vanilla.
                 if (!stocked) {
@@ -138,7 +139,9 @@ abstract class WorldMixin {
                         if (hen != null) hen.eggTime = 55 + n * 30;
                     }
                 }
-                if (!barrel.isEmpty() && !Files.exists(dir.resolve("collected"))) {
+                if (barrel.getItem(0).getCount() >= 3 && !Files.exists(dir.resolve("collected"))
+                    && world.getEntitiesOfClass(net.minecraft.world.entity.animal.chicken.Chicken.class,
+                        new net.minecraft.world.phys.AABB(coop.above())).size() == 3) {
                     try { Files.writeString(dir.resolve("collected"), barrel.getItem(0).toString()); }
                     catch (Exception e) { throw new RuntimeException(e); }
                 }

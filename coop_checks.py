@@ -45,14 +45,14 @@ async def demo(directory, process):
         await action("look", yaw=180, pitch=25)
         await action("walk_to", x=x+.5, z=z+2.85, facing="north")
         spec = dict(x=x, y=y, z=z, filename="example:egg-coop.json")
-        for start, count in [(0,2), (0,17)]:
+        for start, count in [(0,2), (0,19)]:
             plan = await call("plan_schematic", **spec, start=start, count=count)
             assert plan.get("count") == count, plan
             print("Start", count, "blocks", flush=True)
             result = await call("build_schematic", plan=plan["plan"])
             print(result, flush=True)
             assert result.get("complete") and result["placed"] + result["skipped"] == count, result
-            if count == 17:
+            if count == 19:
                 assert result["skipped"] == 2
         occupied = await call("place_block", x=x, y=y, z=z, block="stone_bricks")
         assert occupied.get("error") == "occupied", occupied

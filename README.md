@@ -47,7 +47,7 @@ Walking uses vanilla directional keys and friction. The agent accounts for sidew
 | `plan_wheat_farm()` | Inspect a 5×3 site and hotbar without changing either. Returns the corners, water position and a one-use plan ID. |
 | `build_wheat_farm(plan)` | Use the preview within 60 seconds. Changes the terrain and consumes supplies. |
 
-Wait for `busy` to clear and check `status` and actual position after each leg. Commands never queue behind a move. Use short legs and reassess before turning a corner. The agent checks the path ahead for missing floor, magma and obstructions. It can still encounter moving hazards, ice, lag or knockback. Keep away from dangerous edges. It avoids crops, slabs and tilled soil. It cannot jump, bridge or plan a complete route around obstacles.
+Wait for `busy` to clear and check `status` and actual position after each leg. Commands never queue behind a move. Use short legs and reassess before turning a corner. The agent checks the path ahead for missing floor, magma and obstructions. It can still encounter moving hazards, ice, lag or knockback. Keep away from dangerous edges. It avoids crops, slabs and tilled soil. It can jump in place to reach an upper face when building. It cannot jump gaps, bridge or plan a complete route around obstacles.
 
 ## Building from blocks and schematics
 
@@ -76,9 +76,9 @@ Plans expire after five minutes and are tied to the current world session. To re
 
 ### Automatic egg coop
 
-Use `example:egg-coop.json` as the filename. Stand three blocks south of the origin, which is the hopper at foot level. Supply one barrel, one hopper, three glass, eight stripped spruce logs and four oak fences. Bring chickens into the pen when complete. The hopper transfers eggs to the barrel on the north side. The farm keeps working in a ticking world without Codex.
+Use `example:egg-coop.json` as the filename. Stand three blocks south of the origin, which is the hopper at foot level. Supply one barrel, one hopper, eight glass and nine stripped spruce logs. Leave overhead clearance for a standing jump. To stock the coop in Survival, preview and build the first 17 steps, bring chickens through the open front, then preview the whole layout again to close it. The roof and glass sides prevent the chickens from jumping onto the corner posts. The hopper transfers eggs to the barrel on the north side. The farm keeps working in a ticking world without Codex.
 
-For a fresh demonstration after building the JAR, run `python live.py --demo`. The lab supplies materials and stocks three chickens after verifying the enclosure. It shortens their first laying timers, checks that an egg reaches the barrel, imports a generated Sponge wall with two lanterns and leaves the client open. Use `AUTO_FARM=1` with regular `python live.py` for an automated run that exits. The demo fixture is excluded from the mod JAR.
+For a fresh demonstration after building the JAR, run `python live.py --demo`. The lab supplies materials and stocks three chickens after verifying the enclosure. It shortens their first laying timers, checks that three eggs reach the barrel with all three chickens inside, imports a generated Sponge wall with two lanterns and leaves the client open. Use `AUTO_FARM=1` with regular `python live.py` for an automated run that exits. The demo fixture is excluded from the mod JAR.
 
 ## Wheat farm
 

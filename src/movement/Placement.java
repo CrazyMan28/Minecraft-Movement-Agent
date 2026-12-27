@@ -33,6 +33,7 @@ final class Placement {
     private final int original;
     private int selected = -1, ticks, wait;
     private boolean crouch;
+    private int jump;
     private Direction face;
     private BlockPos support;
     private Vec3 point;
@@ -143,7 +144,19 @@ final class Placement {
         if (held(original)) selected = original;
         for (int i = 0; selected < 0 && i < 9; i++) if (held(i)) selected = i;
         if (selected < 0) return "missing hotbar block";
-        return findSupport(player.getEyePosition()) ? null : "need a reachable visible support face";
+        if (findSupport(player.getEyePosition())) return null;
+        // A single standing jump can expose the top face of a two-high
+        // support. Pre-aim at the apex and require a real hit while airborne.
+        var feet = player.blockPosition();
+        if (target.getY() == feet.getY() + 2 && !player.getAbilities().flying
+            && player.getDeltaMovement().horizontalDistance() < .01
+            && Agent.clear(mc, feet) && mc.level.getBlockState(feet.above(2)).isAir()
+            && mc.level.getBlockState(feet.above(3)).isAir()
+            && findSupport(player.getEyePosition().add(0,1.24,0)) && !crouch) {
+            jump = -1;
+            return null;
+        }
+        return "need a reachable visible support face";
     }
 
     private boolean findSupport(Vec3 eye) {
@@ -172,6 +185,7 @@ final class Placement {
     }
 
     Input keys() {
+        if (jump == ticks) return new Input(false,false,false,false,true,false,false);
         return crouch ? new Input(false,false,false,false,false,true,false) : null;
     }
     String progress() { return wait > 0 ? "checking placement" : "aiming"; }
@@ -180,16 +194,18 @@ final class Placement {
             player.getInventory().setSelectedSlot(original);
     }
     String tick(Motion.Hand hand) {
-        if (mc.player != player || !allowed(mc) || !player.onGround()) return "interrupted";
+        if (mc.player != player || !allowed(mc) || (!player.onGround() && jump <= 0)) return "interrupted";
         var inventory = player.getInventory();
         if (++ticks == 1) inventory.setSelectedSlot(selected);
         if (inventory.getSelectedSlot() != selected) return "item changed";
         if (wait > 0) {
-            if (++wait >= 5 && matches()) return "complete";
+            if (++wait >= 5 && matches() && player.onGround()) return "complete";
             return wait > 25 ? "unconfirmed placement" : null;
         }
         if (!held(selected) || !mc.level.getBlockState(target).isAir()) return "site or item changed";
-        var diff = point.subtract(player.getEyePosition());
+        var eye = player.getEyePosition();
+        if (jump != 0) eye = new Vec3(eye.x, target.getY() - 2 + player.getEyeHeight() + 1.24, eye.z);
+        var diff = point.subtract(eye);
         double yaw = Motion.bearing(diff.x, diff.z);
         double pitch = -Math.toDegrees(Math.atan2(diff.y, diff.horizontalDistance()));
         if (ticks == 1) hand.aim(yaw, pitch, 1);
@@ -197,10 +213,13 @@ final class Placement {
         if (ticks > 45) return "aim blocked";
         if (ticks < (crouch ? 5 : 3) || hand.distance() > 1.2 || hand.speed() > 55
             || (crouch && !player.isShiftKeyDown())) return null;
+        if (jump < 0) { jump = ticks; return null; }
+        if (jump > 0 && ticks - jump < 4) return null;
+        if (jump > 0 && player.onGround()) return "missed jump placement";
         var hit = player.pick(player.blockInteractionRange(), 1, false);
         if (!(hit instanceof BlockHitResult h) || hit.getType() != HitResult.Type.BLOCK
             || !support.equals(h.getBlockPos()) || h.getDirection() != face)
-            return hand.settled() ? "line of sight changed" : null;
+            return jump == 0 && hand.settled() ? "line of sight changed" : null;
         var main = InteractionHand.MAIN_HAND;
         var context = new BlockPlaceContext(player, main, player.getMainHandItem(), h);
         if (!context.canPlace() || !context.getClickedPos().equals(target)) return "placement blocked";
