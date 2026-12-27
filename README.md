@@ -29,6 +29,14 @@ Direct your Java Edition player through Codex while building structures and farm
 
 **Take over immediately** with a movement key, a deliberate mouse turn or the pause menu. A message to Codex takes time to arrive. Releasing movement input still leaves a little momentum.
 
+## Viewing Minecraft
+
+> Show me the two newest F2 screenshots in this profile and compare the room from each end. Keep the coordinates private.
+
+Use `minecraft_photos()` to list the latest 12 F2 filenames, newest first. Request `minecraft_photo(source="saved", index=0, view="full")` for the latest screenshot. Indexes shift when new screenshots arrive. For a single live view on Windows, use `minecraft_photo()`. It requires one visible, unminimized Minecraft Java window launched with the configured profile's absolute `--gameDir`. If capture fails, take an F2 screenshot and explicitly select saved mode. Update the Python requirements and start a fresh MCP session to discover the tools. No JAR update is needed for photos.
+
+These tools send an image or filename list to your MCP client on request. They work independently of movement permissions, including on servers. They never send input or fall back to a desktop screenshot. The default `center` view crops the edges. Use `menu` for a tighter horizontal crop or `full` for the entire frame. **Crops do not guarantee privacy.** Images may show chat, player names, coordinates and server information. Hide sensitive overlays before requesting a view.
+
 ## Movement and limits
 
 The mod updates gaze after Minecraft reads mouse input on each rendered frame. It uses the player's own turn method, sensitivity and current angular velocity. A turn from rest combines a quick swipe with a small finishing adjustment. The arc and tempo vary once per swipe. Tracking a moving target keeps the current turn velocity without replaying the initial arc. Actual mouse input cancels the action. The mod never moves your desktop cursor.

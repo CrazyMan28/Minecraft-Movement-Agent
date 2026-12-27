@@ -12,11 +12,28 @@ import schematics
 
 from typing import Literal
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
+
+import photos
 
 mcp = FastMCP("Minecraft Movement Agent", log_level="WARNING")
 Pace = Literal["walk", "sneak", "sprint"]
 Direction = Literal["forward", "back", "left", "right"]
+
+
+@mcp.tool()
+def minecraft_photo(source: Literal["live", "saved"] = "live", index: int = 0,
+                    view: Literal["center", "full", "menu"] = "center") -> Image:
+    """Read one Minecraft window image on Windows or an F2 PNG from this profile.
+    Saved index 0 is the newest. Center omits most HUD edges. Menu zooms the middle.
+    Full may include chat and coordinates. No control inputs or desktop fallback."""
+    return Image(data=photos.photo(profile, source, index, view), format="png")
+
+
+@mcp.tool()
+def minecraft_photos() -> list[dict]:
+    """List up to twelve recent F2 capture names in this profile, newest first."""
+    return [{"index": i, "filename": p.name} for i, p in enumerate(photos.saved(profile))]
 
 
 def send(action, **params):
