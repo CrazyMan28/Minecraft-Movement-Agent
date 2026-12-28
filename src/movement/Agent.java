@@ -119,7 +119,27 @@ public final class Agent implements ClientModInitializer {
         if (cmd.session() != null && (!cmd.session().equals(session) || !Placement.allowed(mc)))
             return Map.of("error", "world changed");
         if (!p.onGround() || p.getAbilities().flying) return Map.of("error", "stand on solid ground");
-        if (Set.of("step", "water", "recover_dirt").contains(cmd.action())) {
+        if ("supplies".equals(cmd.action())) {
+            var items = new java.util.ArrayList<Object>();
+            for (int i=0; i<36; ++i) {
+                var stack = p.getInventory().getItem(i);
+                if (!stack.isEmpty()) items.add(Map.of("slot", i, "count", stack.getCount(), "item",
+                    net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()));
+            }
+            return Map.of("session",session,"items",items);
+        }
+        if ("equip".equals(cmd.action())) {
+            int from = (int)cmd.x(), to = (int)cmd.y();
+            if (!session.equals(cmd.session()) || from < 9 || from >= 36 || to < 0 || to >= 9
+                || !p.inventoryMenu.getCarried().isEmpty()) return Map.of("error","invalid swap");
+            var item = p.getInventory().getItem(from);
+            if (item.isEmpty() || !net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item.getItem())
+                    .toString().equals(cmd.block())) return Map.of("error","source changed");
+            mc.gameMode.handleContainerInput(p.inventoryMenu.containerId, from, to,
+                net.minecraft.world.inventory.ContainerInput.SWAP, p);
+            return Map.of("status","swap requested");
+        }
+        if (Set.of("step", "water", "recover_dirt", "remove", "open_barrel").contains(cmd.action())) {
             if (!session.equals(cmd.session())) return Map.of("error", "world changed");
             var action = new SiteAction(mc, cmd);
             String issue = action.check();

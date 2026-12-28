@@ -71,6 +71,10 @@ Use a single-player world or a server where automation is permitted. Put the mat
 | Tool | What it does |
 | --- | --- |
 | `inspect_block(x,y,z)` | Reads the block ID, properties and hotbar materials. Coordinates must be loaded and within 64 blocks. |
+| `inventory_supplies()` | Lists item IDs and quantities in the hotbar and main inventory, using zero-based slot numbers. |
+| `equip_stack(source,hotbar,item)` | Swaps a matching stack from slots 9–35 with a hotbar slot from 0–8. Read the inventory again to verify the change. |
+| `open_barrel(x,y,z)` | Right-clicks a visible barrel. Use a menu photo to check the contents and close the screen before moving. |
+| `remove_block(x,y,z,expected)` | Mines a visible block after checking its ID, reach and hotbar tool. This can destroy builds and drop items. Confirm ownership, surrounding support and water flow first. Barrels must be checked and emptied manually. Other block entities are excluded. |
 | `place_block(x,y,z,block,face)` | Places a single block in air. The optional face is the **support's** clicked face. Poll status to completion. |
 | `plan_schematic(x,y,z,filename=...)` | Reads a layout and returns a page with the absolute positions, total materials for the page, bounds and a one-use plan. Inspect the site separately. |
 | `build_schematic(plan,walk=False)` | Executes that page, verifies results and reports the first failure. Enable walking only on safe level ground. A change of stance uses a checked straight path of at most eight blocks. |

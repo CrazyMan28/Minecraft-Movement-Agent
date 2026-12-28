@@ -5,6 +5,22 @@ import server
 
 
 class SiteTools(unittest.TestCase):
+    def test_remove_checks_expected_and_session(self):
+        with patch.object(server, "send", return_value={"session":"first","block":"minecraft:stone"}) as send:
+            self.assertIn("error",server.remove_block(1, 2, 3, "dirt"))
+            self.assertEqual(send.call_count, 1)
+        with patch.object(server, "send", side_effect=[{"session":"first","block":"minecraft:stone"},{"busy":True}]) as send:
+            self.assertTrue(server.remove_block(1, 2, 3, "stone")["busy"])
+            send.assert_called_with("remove", x=1, y=2, z=3, block="minecraft:stone", session="first")
+
+    def test_inventory_boundaries(self):
+        for src, dest in ((8,1),(9,9),(36,0),(11,-1)):
+            with self.assertRaises(ValueError):
+                server.equip_stack(src,dest,"hopper")
+        with patch.object(server, "send", side_effect=[{"session":"world"}, {"status":"swap requested"}]) as send:
+            server.equip_stack(9,0,"hopper")
+            send.assert_called_with("equip", x=9, y=0, block="minecraft:hopper", session="world")
+
     def test_unavailable_does_not_start_an_action(self):
         for tool in (server.step_to, server.pour_water, server.recover_dirt):
             with self.subTest(tool=tool.__name__), patch.object(

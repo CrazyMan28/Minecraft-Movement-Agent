@@ -151,6 +151,44 @@ def _site_action(action: str, x: int, y: int, z: int) -> dict:
 
 
 @mcp.tool()
+def inventory_supplies() -> dict:
+    """Read item IDs, counts and zero-based slots for the hotbar and main inventory."""
+    return send("supplies")
+
+
+@mcp.tool()
+def equip_stack(source: int, hotbar: int, item: str) -> dict:
+    """Swap inventory 9..35 with hotbar 0..8 after matching the named stack. Recheck afterward."""
+    if not 9 <= source < 36 or not 0 <= hotbar < 9:
+        raise ValueError("invalid swap")
+    seen = inventory_supplies()
+    if "session" not in seen:
+        return seen
+    return send("equip", x=source, y=hotbar, block=item if ":" in item else "minecraft:"+item,
+                session=seen["session"])
+
+
+@mcp.tool()
+def open_barrel(x: int, y: int, z: int) -> dict:
+    """Right-click a visible barrel. Read the resulting menu with minecraft_photo."""
+    return _site_action("open_barrel", x, y, z)
+
+
+@mcp.tool()
+def remove_block(x: int, y: int, z: int, expected: str) -> dict:
+    """Break one matching visible block with a suitable hotbar tool. Empty barrels first.
+    Check nearby fluids and gravity blocks, permissions and support before removal.
+    """
+    seen = inspect_block(x, y, z)
+    if "session" not in seen:
+        return seen
+    key = expected if ":" in expected else "minecraft:"+expected
+    if seen.get("block") != key or seen.get("air"):
+        return {"error": "unexpected target"}
+    return send("remove", x=x, y=y, z=z, block=key, session=seen["session"])
+
+
+@mcp.tool()
 def step_to(x: int, y: int, z: int) -> dict:
     """Climb one or descend one or two blocks to adjacent clear feet coordinates. Poll status until idle."""
     return _site_action("step", x, y, z)

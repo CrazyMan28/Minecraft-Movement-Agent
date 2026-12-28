@@ -4,6 +4,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.Items;
@@ -21,6 +24,8 @@ final class SiteAction {
     private final LocalPlayer p;
     private final BlockPos start, target;
     private final boolean step, water, up;
+    private final boolean remove, open;
+    private final Block expected;
     private final int original;
     private Vec3 aim;
     private int slot, ticks, moving, verify;
@@ -28,7 +33,7 @@ final class SiteAction {
     private boolean digging;
 
     boolean holdAttack(BlockHitResult hit) {
-        return digging && !step && !water && p.onGround() && valid() && matches(hit)
+        return digging && !step && !water && !open && p.onGround() && valid() && matches(hit)
             && p.getInventory().getSelectedSlot() == slot && Placement.allowed(mc);
     }
 
@@ -39,6 +44,10 @@ final class SiteAction {
         target = Placement.position(mc, cmd);
         step = cmd.action().equals("step");
         water = cmd.action().equals("water");
+        remove = cmd.action().equals("remove");
+        open = cmd.action().equals("open_barrel");
+        expected = remove ? BuiltInRegistries.BLOCK.getOptional(Identifier.tryParse(cmd.block())).orElseThrow()
+            : open ? Blocks.BARREL : Blocks.DIRT;
         up = target.getY() > start.getY();
         original = slot = p.getInventory().getSelectedSlot();
     }
@@ -56,8 +65,12 @@ final class SiteAction {
         if (water) return mc.level.getBlockState(target).isAir()
             && !mc.level.getBlockState(target.below()).isAir()
             && p.getInventory().getItem(slot).is(Items.WATER_BUCKET);
-        return mc.level.getBlockState(target).is(Blocks.DIRT)
-            && mc.level.getBlockState(target.above()).isAir()
+        var state = mc.level.getBlockState(target);
+        if (open) return state.is(Blocks.BARREL);
+        if (remove && (state.isAir() || state.getDestroySpeed(mc.level,target)<0
+            || !state.getFluidState().isEmpty() || state.hasBlockEntity() && !state.is(Blocks.BARREL))) return false;
+        return state.is(expected)
+            && (remove || mc.level.getBlockState(target.above()).isAir())
             && !p.getBoundingBox().move(0,-.1,0).intersects(new net.minecraft.world.phys.AABB(target));
     }
 
@@ -82,9 +95,21 @@ final class SiteAction {
             for (int i=0; i<9; i++)
                 if (p.getInventory().getItem(i).is(Items.WATER_BUCKET)) { slot = i; break; }
         }
-        if (!valid()) return water ? "check water bucket, support and target" : "need isolated exposed dirt";
+        if (!valid()) return water ? "check water bucket, support and target" : "target changed or unsupported";
+        if (remove) {
+            var state = mc.level.getBlockState(target);
+            double best = -1;
+            for (int i=0; i<9; i++) {
+                var stack = p.getInventory().getItem(i);
+                if (state.requiresCorrectToolForDrops() && !stack.isCorrectToolForDrops(state)) continue;
+                if (stack.isDamageableItem() && stack.nextDamageWillBreak()) continue;
+                double score = stack.getDestroySpeed(state) + (stack.isEmpty() ? .01 : 0);
+                if (score>best) { best = score; slot = i; }
+            }
+            if (best<0) return "no suitable hotbar tool";
+        }
         var eye = p.getEyePosition();
-        for (var face : new Direction[]{Direction.UP, Direction.WEST, Direction.EAST, Direction.NORTH, Direction.SOUTH}) {
+        for (var face : new Direction[]{Direction.UP, Direction.WEST, Direction.EAST, Direction.NORTH, Direction.SOUTH, Direction.DOWN}) {
             var base = water ? target.relative(face.getOpposite()) : target;
             for (double offset : new double[]{0, .38, -.38}) {
                 var point = Vec3.atCenterOf(base).add(.5*face.getStepX(), .5*face.getStepY(),
@@ -109,7 +134,7 @@ final class SiteAction {
 
     String tick(Motion.Hand hand) {
         keys = null;
-        if (p != mc.player || !Placement.allowed(mc) || ++ticks > 100) return "interrupted";
+        if (p != mc.player || !Placement.allowed(mc) || ++ticks > (remove ? 240 : 100)) return "interrupted";
         if (ticks == 1) {
             p.getInventory().setSelectedSlot(slot);
             var diff = aim.subtract(p.getEyePosition());
@@ -134,6 +159,11 @@ final class SiteAction {
         if (!valid() || !(p.pick(p.blockInteractionRange(), 1, false) instanceof BlockHitResult hit)
             || !matches(hit)) return "site or aim changed";
         var main = InteractionHand.MAIN_HAND;
+        if (open) {
+            if (p.isShiftKeyDown()) return "sneaking";
+            if (!mc.gameMode.useItemOn(p, main, hit).consumesAction()) return "barrel unavailable";
+            return "barrel requested";
+        }
         if (water) {
             if (!mc.gameMode.useItem(p, main).consumesAction()) return "bucket rejected";
             verify = 1;
