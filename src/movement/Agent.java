@@ -13,6 +13,8 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.properties.SlabType;
 
 public final class Agent implements ClientModInitializer {
     private static boolean noticeShown;
@@ -468,7 +470,11 @@ public final class Agent implements ClientModInitializer {
     static boolean clear(Minecraft mc, BlockPos pos) {
         var below = pos.below();
         var floor = mc.level.getBlockState(below);
-        return floor.isCollisionShapeFullBlock(mc.level, below) && !floor.is(Blocks.MAGMA_BLOCK)
+        // A top slab has the same walking height as a full block. Bottom
+        // slabs still require a half-height transition we don't model.
+        boolean levelSurface = floor.isCollisionShapeFullBlock(mc.level, below)
+            || floor.getBlock() instanceof SlabBlock && floor.getValue(SlabBlock.TYPE) == SlabType.TOP;
+        return levelSurface && !floor.is(Blocks.MAGMA_BLOCK)
             && passable(mc, pos) && passable(mc, pos.above());
     }
 

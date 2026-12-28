@@ -58,7 +58,7 @@ Walking uses vanilla directional keys and friction. The agent accounts for sidew
 | `plan_wheat_farm()` | Inspect a 5×3 site and hotbar without changing either. Returns the corners, water position and a one-use plan ID. |
 | `build_wheat_farm(plan)` | Use the preview within 60 seconds. Changes the terrain and consumes supplies. |
 
-Wait for `busy` to clear and check `status` and actual position after each leg. Commands never queue behind a move. Use short legs and reassess before turning a corner. The agent checks the path ahead for missing floor, magma and obstructions. It can still encounter moving hazards, ice, lag or knockback. Keep away from dangerous edges. It avoids crops, slabs and tilled soil. It can jump in place to reach an upper face when building. It cannot jump gaps, bridge or plan a complete route around obstacles.
+Wait for `busy` to clear and check `status` and actual position after each leg. Commands never queue behind a move. Use short legs and reassess before turning a corner. The agent checks the path ahead for missing floor, magma and obstructions. It can still encounter moving hazards, ice, lag or knockback. Keep away from dangerous edges. It can walk across top slabs flush with the floor. It avoids bottom slabs and tilled soil. It can jump in place to reach an upper face when building. It cannot jump gaps, bridge or plan a complete route around obstacles.
 
 ## Building from blocks and schematics
 
