@@ -119,6 +119,25 @@ public final class Agent implements ClientModInitializer {
         if (cmd.session() != null && (!cmd.session().equals(session) || !Placement.allowed(mc)))
             return Map.of("error", "world changed");
         if (!p.onGround() || p.getAbilities().flying) return Map.of("error", "stand on solid ground");
+        if ("drops".equals(cmd.action())) {
+            double radius = cmd.blocks();
+            if (!(radius >= 1 && radius <= 32)) return Map.of("error","invalid radius");
+            var registry = net.minecraft.core.registries.BuiltInRegistries.ITEM;
+            var item = registry.getOptional(net.minecraft.resources.Identifier.parse(cmd.block())).orElseThrow();
+            var samples = new java.util.ArrayList<int[]>();
+            int total = 0, stacks = 0;
+            for (var entity : mc.level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    p.getBoundingBox().inflate(radius))) {
+                var stack = entity.getItem();
+                if (!entity.isAlive() || !stack.is(item) || entity.distanceToSqr(p) > radius * radius) continue;
+                total += stack.getCount();
+                ++stacks;
+                if (samples.size() < 96) samples.add(new int[]{
+                    entity.getBlockX(), entity.getBlockY(), entity.getBlockZ(), stack.getCount()});
+            }
+            return Map.of("session",session,"item",cmd.block(),"total",total,"stacks",stacks,
+                "positions",samples,"truncated",stacks > samples.size());
+        }
         if ("supplies".equals(cmd.action())) {
             var items = new java.util.ArrayList<Object>();
             for (int i=0; i<36; ++i) {

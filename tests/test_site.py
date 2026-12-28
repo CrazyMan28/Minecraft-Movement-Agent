@@ -5,6 +5,15 @@ import server
 
 
 class SiteTools(unittest.TestCase):
+    def test_drop_scan_limits_and_item(self):
+        with patch.object(server, "send", return_value={"total": 7}) as send:
+            for radius in (0, 33, -1):
+                with self.assertRaises(ValueError):
+                    server.dropped_items("sugar_cane", radius)
+            send.assert_not_called()
+            self.assertEqual(server.dropped_items("sugar_cane", 24)["total"], 7)
+            send.assert_called_once_with("drops", block="minecraft:sugar_cane", blocks=24)
+
     def test_remove_checks_expected_and_session(self):
         with patch.object(server, "send", return_value={"session":"first","block":"minecraft:stone"}) as send:
             self.assertIn("error",server.remove_block(1, 2, 3, "dirt"))

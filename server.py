@@ -151,6 +151,17 @@ def _site_action(action: str, x: int, y: int, z: int) -> dict:
 
 
 @mcp.tool()
+def dropped_items(item: str, radius: int = 12) -> dict:
+    """Count loose items of one type within 1–32 blocks of the player.
+    Only includes drops tracked by the client. Reports up to 96 stack positions
+    as [x, y, z, count]. Items in inventories and hoppers are excluded.
+    """
+    if not 1 <= radius <= 32 or not item or len(item) > 128:
+        raise ValueError("Expected a short item ID and radius from 1 to 32")
+    return send("drops", block=item if ":" in item else "minecraft:"+item, blocks=radius)
+
+
+@mcp.tool()
 def inventory_supplies() -> dict:
     """Read item IDs, counts and zero-based slots for the hotbar and main inventory."""
     return send("supplies")

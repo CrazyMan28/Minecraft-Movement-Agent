@@ -72,6 +72,7 @@ Use a single-player world or a server where automation is permitted. Put the mat
 | --- | --- |
 | `inspect_block(x,y,z)` | Reads the block ID, properties and hotbar materials. Coordinates must be loaded and within 64 blocks. |
 | `inventory_supplies()` | Lists item IDs and quantities in the hotbar and main inventory, using zero-based slot numbers. |
+| `dropped_items("sugar_cane", 24)` | Counts loose items within 24 blocks and gives up to 96 stack positions. The client only knows about drops the server sends it. Check storage counts too, since zero loose items alone cannot prove collection. |
 | `equip_stack(source,hotbar,item)` | Swaps a matching stack from slots 9–35 with a hotbar slot from 0–8. Read the inventory again to verify the change. |
 | `open_barrel(x,y,z)` | Right-clicks a visible barrel. Use a menu photo to check the contents and close the screen before moving. |
 | `remove_block(x,y,z,expected)` | Mines a visible block after checking its ID, reach and hotbar tool. This can destroy builds and drop items. Confirm ownership, surrounding support and water flow first. Barrels must be checked and emptied manually. Other block entities are excluded. |
