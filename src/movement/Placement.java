@@ -39,7 +39,7 @@ final class Placement {
     private Vec3 point;
 
     static boolean allowed(Minecraft mc) {
-        return Agent.buildingWorld(mc)
+        return mc.getConnection() != null
             && mc.gameMode != null && mc.player != null && !mc.player.isSpectator()
             && !mc.player.isUsingItem() && mc.player.containerMenu == mc.player.inventoryMenu;
     }

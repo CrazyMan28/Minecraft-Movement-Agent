@@ -97,7 +97,7 @@ final class Farm {
     }
 
     private boolean safePlayer() {
-        return mc.player == player && Agent.buildingWorld(mc) && mc.level.dimension() == Level.OVERWORLD
+        return mc.player == player && mc.getConnection() != null && mc.level.dimension() == Level.OVERWORLD
             && mc.gameMode.getPlayerMode() == GameType.SURVIVAL && player.onGround()
             && !player.isUsingItem() && player.blockPosition().getY() == stand.getY()
             && Math.abs(projection(facing)) < .47 && Math.abs(projection(right)) < 2.5;

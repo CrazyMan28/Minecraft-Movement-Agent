@@ -16,7 +16,7 @@ Direct your Java Edition player through Codex while building structures and farm
    codex mcp get minecraft-movement
    ```
 
-3. Start a fresh Codex session and join a single-player world. Stand on a flat, clear path. Close menus. If switching to Codex pauses Minecraft, F3+P toggles pause on lost focus. Switch it back when finished. F5 lets you watch in third person.
+3. Start a fresh Codex session and join your world. **MCP controls are available on every server by default.** Read [server rules and privacy](#server-rules-and-privacy) first. Stand on a flat, clear path. Close menus. If switching to Codex pauses Minecraft, F3+P toggles pause on lost focus. Switch it back when finished. F5 lets you watch in third person.
 4. Ask Codex in chat. There is no in-game command or chat listener.
 
 > Use minecraft-movement to check my surroundings. Face south and look down 32 degrees. Walk five blocks along the row, then sneak one block right while keeping my aim. Check each result and stop if blocked.
@@ -59,7 +59,7 @@ Wait for `busy` to clear and check `status` and actual position after each leg. 
 
 ## Building from blocks and schematics
 
-Use a private single-player world or [enable building on a server](#server-rules-and-privacy) where automation is permitted. Put the materials on your hotbar. Update the Python dependencies and restart the MCP server when upgrading. Try asking Codex to do the following.
+Use a single-player world or a server where automation is permitted. Put the materials on your hotbar. Update the Python dependencies and restart the MCP server when upgrading. Try asking Codex to do the following.
 
 > Preview the egg coop three blocks north of my feet. Check the footprint and supplies. If the ground is clear, build it and tell me where the output goes.
 
@@ -104,15 +104,7 @@ Save the water coordinates and facing returned by the preview. A stop leaves com
 
 **You must obey the rules of every server you join. If you use this mod on a multiplayer server and get banned, that is your responsibility, not the creators'.** Check whether automation is permitted before use. The client grants no server permissions. A server can reject or reverse a placement even after the client shows it.
 
-Multiplayer control is off on a fresh install. To enable movement, block inspection, placement, schematics and the wheat tool, create `config/movement-agent/building-servers.txt` in the Minecraft profile. Save it as UTF-8 and restart the game. Choose one of these modes.
-
-| File contents | Scope |
-| --- | --- |
-| A single line containing `*` | All connected servers, including shared worlds. No address list required. |
-| One address per line, such as `play.example.org` or `build.example.org:25566` | Only matching server addresses. Case is ignored and port 25565 is optional. No suffix or DNS matching. |
-| Empty or missing | Private single-player building only. |
-
-Blank lines and lines starting with `#` are ignored. Do not combine `*` with individual addresses. The legacy empty file `config/movement-agent/allow-multiplayer` still enables only movement on all servers. It does not grant building. Remove both files and restart to disable all remote control.
+Movement, inspection, placement, schematics and farming are available in single-player and multiplayer without a server list, configuration file or confirmation screen. A short reminder appears once when Minecraft starts. Joining a world never starts an action on its own. If upgrading from a restricted build, previous server preferences are ignored. Remove the mod or use a separate unmodded profile wherever you do not want MCP control.
 
 After joining, close menus and check `status()`. Look for `ready: true` and `building: true`. The latter indicates client eligibility, not permission from the server. A disconnect, dimension change or player replacement invalidates pending plans. Start with a read-only block inspection. Never share a session token or include private server addresses in public reports.
 

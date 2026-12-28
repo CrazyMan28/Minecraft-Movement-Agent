@@ -1,21 +1,21 @@
 package movement;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.network.chat.Component;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.level.block.Blocks;
 
 public final class Agent implements ClientModInitializer {
-    private static boolean allowMultiplayer;
-    private static BuildAccess buildAccess;
+    private static boolean noticeShown;
     private static LocalPlayer owner;
     private static Motion.Hand hand;
     private static long lastFrame;
@@ -39,8 +39,6 @@ public final class Agent implements ClientModInitializer {
 
     @Override public void onInitializeClient() {
         var directory = FabricLoader.getInstance().getConfigDir().resolve("movement-agent");
-        allowMultiplayer = Files.isRegularFile(directory.resolve("allow-multiplayer"));
-        buildAccess = BuildAccess.load(directory);
         try {
             Bridge.listen(directory);
         } catch (IOException error) {
@@ -70,23 +68,20 @@ public final class Agent implements ClientModInitializer {
         return farm != null && farm.digging;
     }
 
-    static boolean buildingWorld(Minecraft mc) {
-        if (mc.getConnection() == null) return false;
-        if (buildAccess != null && buildAccess.allServers()) return true;
-        var local = mc.getSingleplayerServer();
-        if (local != null) return !local.isPublished();
-        var server = mc.getCurrentServer();
-        return server != null && buildAccess != null && buildAccess.allows(server.ip);
-    }
-
     private static boolean ready(Minecraft mc) {
         return mc.player != null && mc.level != null && mc.player.isAlive()
-            && (mc.hasSingleplayerServer() || allowMultiplayer || buildingWorld(mc))
+            && mc.getConnection() != null
             && mc.gui.screen() == null && mc.gui.overlay() == null && !mc.isPaused()
             && !mc.player.isPassenger() && !mc.player.isSpectator();
     }
 
     public static void tick(Minecraft mc) {
+        if (!noticeShown && mc.isGameLoadFinished() && mc.gui.overlay() == null) {
+            SystemToast.add(mc.gui.toastManager(), new SystemToast.SystemToastId(12000L),
+                Component.literal("Movement Agent · Follow server rules"),
+                Component.literal("You risk a ban. Use at your own risk."));
+            noticeShown = true;
+        }
         if (sessionOwner != mc.player || sessionLevel != mc.level || sessionConnection != mc.getConnection()) {
             if (owner != null) end("world changed");
             preview = null;
@@ -111,9 +106,7 @@ public final class Agent implements ClientModInitializer {
     private static Object handle(Minecraft mc, Bridge.Command cmd) {
         if ("stop".equals(cmd.action())) end("stopped");
         if (!ready(mc)) return Map.of("ready", false, "busy", false,
-            "reason", mc.player != null && !mc.hasSingleplayerServer() && !allowMultiplayer
-                    && !buildingWorld(mc) ? "Multiplayer control disabled for this server"
-                    : "Join a permitted world, close menus and resume play");
+            "reason", "Join a world, close menus and resume play");
         LocalPlayer p = mc.player;
         if ("status".equals(cmd.action()) || "stop".equals(cmd.action())) return snapshot(mc);
         if (owner != null) return Map.of("error", "busy, stop first");
@@ -122,7 +115,7 @@ public final class Agent implements ClientModInitializer {
         if (!p.onGround() || p.getAbilities().flying) return Map.of("error", "stand on solid ground");
         if ("inspect".equals(cmd.action()) || "place".equals(cmd.action())) {
             if (!Placement.allowed(mc)) return Map.of("error",
-                "Block access unavailable. Check building-servers.txt, game mode and inventory.");
+                "Block access unavailable. Check game mode and inventory.");
             if ("inspect".equals(cmd.action())) return Placement.inspect(mc, cmd, session);
             if (!session.equals(cmd.session())) return Map.of("error", "world changed");
             Placement next = new Placement(mc, cmd);

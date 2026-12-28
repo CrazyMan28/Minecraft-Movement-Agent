@@ -139,7 +139,7 @@ running = False
 
 @mcp.tool()
 def inspect_block(x: int, y: int, z: int) -> dict:
-    """Read a loaded block within 64 blocks and hotbar blocks in a private or opted-in world."""
+    """Read a loaded block within 64 blocks and hotbar blocks in the connected world."""
     return send("inspect", x=x, y=y, z=z)
 
 
