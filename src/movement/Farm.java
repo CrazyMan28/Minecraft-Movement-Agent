@@ -46,7 +46,12 @@ final class Farm {
     private int rowStart = -1;
     private double rowDepth, rowLead, clickWindow;
     private int sinceClick = 100, minimumInterval, pause, returnTicks;
-    boolean digging;
+    private boolean digging;
+    boolean holdAttack(BlockHitResult hit) {
+        return digging && safePlayer() && index < steps.size() && steps.get(index).task == Task.DIG
+            && hit.getBlockPos().equals(center) && hit.getDirection() == Direction.UP
+            && player.getMainHandItem().is(Items.IRON_SHOVEL) && valid(steps.get(index));
+    }
     Input keys;
 
     Farm(Minecraft mc, Bridge.Command command) {
@@ -377,9 +382,8 @@ final class Farm {
         var mode = mc.gameMode;
         var main = InteractionHand.MAIN_HAND;
         if (step.task == Task.DIG) {
-            if (!digging) mode.startDestroyBlock(step.pos, block.getDirection());
-            else mode.continueDestroyBlock(step.pos, block.getDirection());
             digging = true;
+            return null;
         } else {
             var result = water ? mode.useItem(player, main) : mode.useItemOn(player, main, block);
             if (!result.consumesAction()) return "rejected " + progress();

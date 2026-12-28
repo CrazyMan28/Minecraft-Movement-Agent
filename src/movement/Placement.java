@@ -16,6 +16,7 @@ import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.BlockHitResult;
@@ -44,7 +45,7 @@ final class Placement {
             && !mc.player.isUsingItem() && mc.player.containerMenu == mc.player.inventoryMenu;
     }
 
-    private static BlockPos position(Minecraft mc, Bridge.Command cmd) {
+    static BlockPos position(Minecraft mc, Bridge.Command cmd) {
         var pos = BlockPos.containing(cmd.x(), cmd.y(), cmd.z());
         if (pos.getX() != cmd.x() || pos.getY() != cmd.y() || pos.getZ() != cmd.z()
             || !mc.level.isInWorldBounds(pos) || !mc.level.isLoaded(pos)
@@ -167,6 +168,14 @@ final class Placement {
             if (mc.level.getBlockState(base).isAir()) continue;
             var normal = new Vec3(d.getStepX(), d.getStepY(), d.getStepZ());
             var middle = Vec3.atCenterOf(base).add(normal.scale(.5));
+            // Give horizontally aimed observers a shallower click from a walkway.
+            boolean peer = block == Blocks.OBSERVER && d == Direction.UP && eye.y > middle.y + 1.4;
+            if (peer) {
+                var look = Direction.byName(properties.getOrDefault("facing", ""));
+                if (look != null && look.getStepY() == 0)
+                    middle = middle.add(.41 * look.getStepX(), 0, .41 * look.getStepZ());
+                else peer = false;
+            }
             if (eye.subtract(middle).dot(normal) <= 0) continue;
             for (double offset : new double[]{0, .27, -.27}) {
                 var aim = middle.add(0, d.getStepY() == 0 ? offset : 0, d.getStepY() != 0 ? offset : 0);
@@ -177,7 +186,7 @@ final class Placement {
                 support = base;
                 face = d;
                 point = hit.getLocation();
-                crouch = mc.level.getBlockState(base).hasBlockEntity();
+                crouch = peer || mc.level.getBlockState(base).hasBlockEntity();
                 return true;
             }
         }

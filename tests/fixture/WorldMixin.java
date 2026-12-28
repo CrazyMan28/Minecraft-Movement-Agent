@@ -95,6 +95,7 @@ abstract class WorldMixin {
                 if (farmOnly) {
                     inventory.setItem(4, new ItemStack(Items.WATER_BUCKET));
                     inventory.setItem(5, new ItemStack(Items.WATER_BUCKET));
+                    inventory.setItem(6, new ItemStack(Items.DIRT, 2));
                     return;
                 }
                 for (int x : new int[]{-5, -4, 8, 9}) {

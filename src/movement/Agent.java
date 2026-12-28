@@ -32,6 +32,7 @@ public final class Agent implements ClientModInitializer {
     private static float expectedYaw, expectedPitch;
     private static Farm farm, preview;
     private static Placement placement;
+    private static SiteAction siteAction;
     private static LocalPlayer sessionOwner;
     private static Object sessionLevel;
     private static Object sessionConnection;
@@ -47,6 +48,8 @@ public final class Agent implements ClientModInitializer {
     }
 
     private static void end(String result) {
+        if (siteAction != null) siteAction.release();
+        siteAction = null;
         if (placement != null) placement.release();
         placement = null;
         if (farm != null) farm.release();
@@ -64,8 +67,11 @@ public final class Agent implements ClientModInitializer {
         return drive;
     }
 
-    public static boolean digging() {
-        return farm != null && farm.digging;
+    public static boolean holdAttack(Minecraft mc) {
+        if (owner == null || owner != mc.player || !ready(mc) || manual(mc)
+            || !(mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit)
+            || hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK) return false;
+        return (farm != null && farm.holdAttack(hit)) || (siteAction != null && siteAction.holdAttack(hit));
     }
 
     private static boolean ready(Minecraft mc) {
@@ -113,6 +119,19 @@ public final class Agent implements ClientModInitializer {
         if (cmd.session() != null && (!cmd.session().equals(session) || !Placement.allowed(mc)))
             return Map.of("error", "world changed");
         if (!p.onGround() || p.getAbilities().flying) return Map.of("error", "stand on solid ground");
+        if (Set.of("step", "water", "recover_dirt").contains(cmd.action())) {
+            if (!session.equals(cmd.session())) return Map.of("error", "world changed");
+            var action = new SiteAction(mc, cmd);
+            String issue = action.check();
+            if (issue != null) return Map.of("error", issue);
+            preview = null;
+            siteAction = action;
+            owner = p;
+            beginView(p);
+            ticks = 0;
+            status = cmd.action();
+            return snapshot(mc);
+        }
         if ("inspect".equals(cmd.action()) || "place".equals(cmd.action())) {
             if (!Placement.allowed(mc)) return Map.of("error",
                 "Block access unavailable. Check game mode and inventory.");
@@ -295,6 +314,12 @@ public final class Agent implements ClientModInitializer {
         drive = null;
         if (++ticks > 900) { end("timeout"); return; }
         if (manual(mc)) { end("manual input"); return; }
+        if (siteAction != null) {
+            String result = siteAction.tick(hand);
+            if (result != null) end(result);
+            else drive = siteAction.keys;
+            return;
+        }
         if (placement != null) {
             String result = placement.tick(hand);
             if (result != null) end(result);
@@ -378,7 +403,10 @@ public final class Agent implements ClientModInitializer {
             heading = travelYaw + Math.toDegrees(Math.atan2(lateral, lookAhead));
         }
         boolean sprint = pace.equals("sprint") && strides > 3 && left > 1.1;
-        drive = steer(mc, heading, pace.equals("sneak"), sprint, 1);
+        // At the end of a narrow walkway, inspect the remaining stride rather
+        // than rejecting a safe stop because the next square is a drop.
+        drive = steer(mc, heading, pace.equals("sneak"), sprint,
+            sprint || corner ? 1 : Math.clamp(left, .35, 1));
         if (drive == null) end("unsafe footing or obstruction");
     }
 
@@ -402,7 +430,13 @@ public final class Agent implements ClientModInitializer {
         var below = pos.below();
         var floor = mc.level.getBlockState(below);
         return floor.isCollisionShapeFullBlock(mc.level, below) && !floor.is(Blocks.MAGMA_BLOCK)
-            && mc.level.getBlockState(pos).isAir() && mc.level.getBlockState(pos.above()).isAir();
+            && passable(mc, pos) && passable(mc, pos.above());
+    }
+
+    private static boolean passable(Minecraft mc, BlockPos pos) {
+        var block = mc.level.getBlockState(pos);
+        return block.isAir() || block.is(Blocks.SUGAR_CANE) || block.is(Blocks.TORCH)
+            || block.is(Blocks.REDSTONE_WIRE);
     }
 
     private static Object snapshot(Minecraft mc) {

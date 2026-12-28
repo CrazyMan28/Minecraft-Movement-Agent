@@ -45,7 +45,10 @@ Walking uses vanilla directional keys and friction. The agent accounts for sidew
 
 | Tool | Behavior |
 | --- | --- |
-| `status()` | Position, yaw, pitch, motion, perspective and a 7×7 footing map. North is up, the player is at the center. A dot means full support with two air blocks above. Avoid #. |
+| `status()` | Position, yaw, pitch, motion, perspective and a 7×7 footing map. North is up, the player is at the center. A dot means full support with two passable cells above. Avoid #. Sugar cane, floor torches and redstone dust are passable. |
+| `step_to(x,y,z)` | From rest, climb one block or descend one or two blocks into a clear adjacent column. Give the integer coordinates of the destination at foot level. |
+| `pour_water(x,y,z)` | Empty a hotbar water bucket into a visible air cell with support. Check the whole channel first. Water can spread outside the target. |
+| `recover_dirt(x,y,z)` | Hold a normal attack on one exposed dirt block. Verify that it is your temporary step before calling. The mod cannot determine ownership. Check the block and inventory afterward, since drops may land out of reach. |
 | `look(yaw, pitch)` | Absolute degrees. South is 0, east −90, west 90 and north ±180. Positive pitch looks down. |
 | `move(direction, blocks, pace)` | Forward, back, left or right relative to facing. Use 0.2–32 blocks and walk, sneak or sprint. Sprint forward only. |
 | `walk_to(x, z, pace, facing)` | Turn and travel directly on level ground. Use block centers such as 12.5 and 8.5. Optionally set facing to north, south, east or west to look toward a work area before stopping. |

@@ -143,6 +143,31 @@ def inspect_block(x: int, y: int, z: int) -> dict:
     return send("inspect", x=x, y=y, z=z)
 
 
+def _site_action(action: str, x: int, y: int, z: int) -> dict:
+    seen = inspect_block(x, y, z)
+    if "session" not in seen:
+        return seen
+    return send(action, x=x, y=y, z=z, session=seen["session"])
+
+
+@mcp.tool()
+def step_to(x: int, y: int, z: int) -> dict:
+    """Climb one or descend one or two blocks to adjacent clear feet coordinates. Poll status until idle."""
+    return _site_action("step", x, y, z)
+
+
+@mcp.tool()
+def pour_water(x: int, y: int, z: int) -> dict:
+    """Empty one hotbar water bucket into an air cell. Check containment first. Poll status."""
+    return _site_action("water", x, y, z)
+
+
+@mcp.tool()
+def recover_dirt(x: int, y: int, z: int) -> dict:
+    """Break one specified exposed temporary dirt block. Verify its identity before calling."""
+    return _site_action("recover_dirt", x, y, z)
+
+
 @mcp.tool()
 def place_block(x: int, y: int, z: int, block: str, face: str | None = None) -> dict:
     """Place one hotbar block into air using a visible supporting face. Poll status until idle.
