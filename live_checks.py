@@ -59,6 +59,20 @@ async def check(directory, process):
                 return abs((s["yaw"] - yaw + 180) % 360 - 180)
             if plots == 1:
                 await movement_checks(leg, state, samples, call)
+            else:
+                # A disposable scaffold in the isolated flat world. Check that
+                # the tool refuses the grass floor and leaves it intact.
+                cell = dict(x=math.floor(state["x"]), y=math.floor(state["y"]),
+                            z=math.floor(state["z"]) + 2)
+                floor = dict(cell, y=cell["y"] - 1)
+                before = (await call("inspect_block", **floor))["block"]
+                assert (await call("inspect_block", **cell))["air"]
+                await leg("place_block", block="dirt", face="up", **cell)
+                assert "error" in await call("recover_dirt", **floor)
+                await leg("recover_dirt", **cell)
+                await asyncio.sleep(.8)
+                assert (await call("inspect_block", **cell))["air"]
+                assert (await call("inspect_block", **floor))["block"] == before
             for i in range(plots):
                 if i:
                     start_leg = len(samples)

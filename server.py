@@ -1,17 +1,39 @@
 """Local stdio MCP interface. No remote connections or game console commands."""
 import argparse
+import asyncio
+from collections import Counter
 import json
 import math
 from pathlib import Path
 import socket
+import secrets
+import time
+import schematics
 
 from typing import Literal
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
+
+import photos
 
 mcp = FastMCP("Minecraft Movement Agent", log_level="WARNING")
 Pace = Literal["walk", "sneak", "sprint"]
 Direction = Literal["forward", "back", "left", "right"]
+
+
+@mcp.tool()
+def minecraft_photo(source: Literal["live", "saved"] = "live", index: int = 0,
+                    view: Literal["center", "full", "menu"] = "center") -> Image:
+    """Read one Minecraft window image on Windows or an F2 PNG from this profile.
+    Saved index 0 is the newest. Center omits most HUD edges. Menu zooms the middle.
+    Full may include chat and coordinates. No control inputs or desktop fallback."""
+    return Image(data=photos.photo(profile, source, index, view), format="png")
+
+
+@mcp.tool()
+def minecraft_photos() -> list[dict]:
+    """List up to twelve recent F2 capture names in this profile, newest first."""
+    return [{"index": i, "filename": p.name} for i, p in enumerate(photos.saved(profile))]
 
 
 def send(action, **params):
@@ -88,7 +110,7 @@ def approach_block(x: int, y: int, z: int, distance: float = 2.4) -> dict:
 @mcp.tool()
 def plan_wheat_farm(resume: bool = False, x: int | None = None, y: int | None = None,
                     z: int | None = None, facing: Literal["north", "south", "east", "west"] | None = None) -> dict:
-    """Read-only preview for a 5x3 wheat patch ahead in private single-player Survival.
+    """Read-only preview for a 5x3 wheat patch ahead in a building-enabled Survival Overworld.
     Stand near the center of a block facing a cardinal direction. Report the footprint
     and required supplies before building. A plan expires after 60 seconds. For
     resume, use the original water block X/Y/Z and facing from the last preview.
@@ -110,9 +132,202 @@ def build_wheat_farm(plan: str) -> dict:
     return send("farm_build", plan=plan)
 
 
+plans = {}
+generation = 0
+running = False
+
+
+@mcp.tool()
+def inspect_block(x: int, y: int, z: int) -> dict:
+    """Read a loaded block within 64 blocks and hotbar blocks in the connected world."""
+    return send("inspect", x=x, y=y, z=z)
+
+
+def _site_action(action: str, x: int, y: int, z: int) -> dict:
+    seen = inspect_block(x, y, z)
+    if "session" not in seen:
+        return seen
+    return send(action, x=x, y=y, z=z, session=seen["session"])
+
+
+@mcp.tool()
+def dropped_items(item: str, radius: int = 12) -> dict:
+    """Count loose items of one type within 1–32 blocks of the player.
+    Only includes drops tracked by the client. Reports up to 96 stack positions
+    as [x, y, z, count]. Items in inventories and hoppers are excluded.
+    """
+    if not 1 <= radius <= 32 or not item or len(item) > 128:
+        raise ValueError("Expected a short item ID and radius from 1 to 32")
+    return send("drops", block=item if ":" in item else "minecraft:"+item, blocks=radius)
+
+
+@mcp.tool()
+def inventory_supplies() -> dict:
+    """Read item IDs, counts and zero-based slots for the hotbar and main inventory."""
+    return send("supplies")
+
+
+@mcp.tool()
+def equip_stack(source: int, hotbar: int, item: str) -> dict:
+    """Swap inventory 9..35 with hotbar 0..8 after matching the named stack. Recheck afterward."""
+    if not 9 <= source < 36 or not 0 <= hotbar < 9:
+        raise ValueError("invalid swap")
+    seen = inventory_supplies()
+    if "session" not in seen:
+        return seen
+    return send("equip", x=source, y=hotbar, block=item if ":" in item else "minecraft:"+item,
+                session=seen["session"])
+
+
+@mcp.tool()
+def open_barrel(x: int, y: int, z: int) -> dict:
+    """Right-click a visible barrel. Read the resulting menu with minecraft_photo."""
+    return _site_action("open_barrel", x, y, z)
+
+
+@mcp.tool()
+def remove_block(x: int, y: int, z: int, expected: str) -> dict:
+    """Break one matching visible block with a suitable hotbar tool. Empty barrels first.
+    Check nearby fluids and gravity blocks, permissions and support before removal.
+    """
+    seen = inspect_block(x, y, z)
+    if "session" not in seen:
+        return seen
+    key = expected if ":" in expected else "minecraft:"+expected
+    if seen.get("block") != key or seen.get("air"):
+        return {"error": "unexpected target"}
+    return send("remove", x=x, y=y, z=z, block=key, session=seen["session"])
+
+
+@mcp.tool()
+def step_to(x: int, y: int, z: int) -> dict:
+    """Climb one or descend one or two blocks to adjacent clear feet coordinates. Poll status until idle."""
+    return _site_action("step", x, y, z)
+
+
+@mcp.tool()
+def pour_water(x: int, y: int, z: int) -> dict:
+    """Empty one hotbar water bucket into an air cell. Check containment first. Poll status."""
+    return _site_action("water", x, y, z)
+
+
+@mcp.tool()
+def recover_dirt(x: int, y: int, z: int) -> dict:
+    """Break one specified exposed temporary dirt block. Verify its identity before calling."""
+    return _site_action("recover_dirt", x, y, z)
+
+
+@mcp.tool()
+def place_block(x: int, y: int, z: int, block: str, face: str | None = None) -> dict:
+    """Place one hotbar block into air using a visible supporting face. Poll status until idle.
+    For example a hopper facing north clicks the south face of its northern support.
+    Use a block ID with optional properties, such as hopper[facing=north]."""
+    step = schematics.normalize([[0, 0, 0, block, face]])[0]
+    seen = inspect_block(x, y, z)
+    if "session" not in seen:
+        return seen
+    return send("place", x=x, y=y, z=z, block=step.block, face=face, session=seen["session"])
+
+
+@mcp.tool()
+def plan_schematic(x: int, y: int, z: int, filename: str | None = None,
+                   blocks: list[list[int | str]] | None = None, start: int = 0,
+                   count: int = 64) -> dict:
+    """Preview a page at an absolute origin. Provide a profile schematics filename (.schem,
+    .litematic, .nbt or .json), example:egg-coop.json, OR ordered [dx,dy,dz,block,optional face]
+    rows. Ignores air, entities and block entity data. Check the site, orientation and materials.
+    Stand three blocks south of the coop origin at foot height. Provide livestock separately.
+    Re-preview the same page after interruption. Existing matching blocks are skipped."""
+    if (filename is None) == (blocks is None) or start < 0 or not 1 <= count <= 128:
+        raise ValueError("Choose one source and a page size of 1 to 128")
+    if filename is None:
+        steps = schematics.normalize(blocks)
+    elif filename == "example:egg-coop.json":
+        steps = schematics.load(Path(__file__).parent / "examples", "egg-coop.json")
+    else:
+        steps = schematics.load(profile / "schematics", filename)
+    page = steps[start:start+count]
+    if not page:
+        raise ValueError("Page out of bounds")
+    coords = [(x+a, y+b, z+c) for a, b, c in (s.xyz for s in page)]
+    seen = inspect_block(*coords[0])
+    if "session" not in seen:
+        return seen
+    now = time.monotonic()
+    for key in list(plans):
+        if plans[key][0] < now:
+            del plans[key]
+    if len(plans) >= 32:
+        del plans[next(iter(plans))]
+    token = secrets.token_hex(12)
+    plans[token] = (now+300, seen["session"], list(zip(coords, page)))
+    return dict(plan=token, start=start, total=len(steps), count=len(page),
+                next=start+len(page) if start+len(page)<len(steps) else None,
+                minimum=list(map(min, zip(*coords))), maximum=list(map(max, zip(*coords))),
+                materials=dict(Counter(s.name for s in page)), hotbar=seen["hotbar"],
+                layout=[[*pos, s.block, s.face] for pos, s in zip(coords, page)])
+
+
+@mcp.tool()
+async def build_schematic(plan: str, walk: bool = False) -> dict:
+    """Build a previewed page with normal placement and verification. On clear level
+    ground set walk=True to change stance automatically (up to eight blocks per move).
+    Leaves existing work in place. On reach or angle errors use walk_to on clear ground,
+    refill the hotbar if needed, then preview and retry the same page. Never breaks blocks."""
+    global running
+    if running:
+        return {"error": "build in progress"}
+    entry = plans.pop(plan, None)
+    if not entry or entry[0] < time.monotonic():
+        return {"error": "preview again"}
+    _, session, page = entry
+    progress = dict(placed=0, skipped=0, walks=0)
+    epoch = generation
+    running = True
+    try:
+        for pos, step in page:
+            x, y, z = pos
+            problem = dict(at=pos, block=step.block)
+            if epoch != generation:
+                return dict(**progress, **problem, error="stopped")
+            result = send("place", x=x, y=y, z=z, block=step.block, face=step.face, session=session)
+            if walk and result.get("stance"):
+                stance = result["stance"]
+                moved = send("walk_to", pace="walk", session=session, **stance)
+                while moved.get("busy"):
+                    await asyncio.sleep(.07)
+                    if epoch != generation:
+                        return dict(**progress, **problem, error="stopped")
+                    moved = send("status")
+                if moved.get("status") != "complete":
+                    return dict(**progress, **problem, error=moved.get("status", "walk interrupted"))
+                progress["walks"] += 1
+                result = send("place", x=x, y=y, z=z, block=step.block, face=step.face, session=session)
+            if result.get("status") == "already placed":
+                progress["skipped"] += 1
+                await asyncio.sleep(0)
+                continue
+            if not result.get("busy"):
+                return dict(**progress, **problem, error=result.get("error", "not ready"),
+                            stance=result.get("stance"))
+            while result.get("busy"):
+                await asyncio.sleep(.07)
+                if epoch != generation:
+                    return dict(**progress, **problem, error="stopped")
+                result = send("status")
+            if result.get("status") != "complete":
+                return dict(**progress, **problem, error=result.get("status", "interrupted"))
+            progress["placed"] += 1
+        return dict(**progress, complete=True)
+    finally:
+        running = False
+
+
 @mcp.tool()
 def stop() -> dict:
     """Cancel movement and turning immediately. Vanilla momentum still applies."""
+    global generation
+    generation += 1
     return send("stop")
 
 

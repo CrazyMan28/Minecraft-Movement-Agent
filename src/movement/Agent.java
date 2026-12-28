@@ -1,20 +1,23 @@
 package movement;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.network.chat.Component;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.properties.SlabType;
 
 public final class Agent implements ClientModInitializer {
-    private static boolean allowMultiplayer;
+    private static boolean noticeShown;
     private static LocalPlayer owner;
     private static Motion.Hand hand;
     private static long lastFrame;
@@ -30,10 +33,15 @@ public final class Agent implements ClientModInitializer {
     private static boolean walking;
     private static float expectedYaw, expectedPitch;
     private static Farm farm, preview;
+    private static Placement placement;
+    private static SiteAction siteAction;
+    private static LocalPlayer sessionOwner;
+    private static Object sessionLevel;
+    private static Object sessionConnection;
+    private static String session;
 
     @Override public void onInitializeClient() {
         var directory = FabricLoader.getInstance().getConfigDir().resolve("movement-agent");
-        allowMultiplayer = Files.isRegularFile(directory.resolve("allow-multiplayer"));
         try {
             Bridge.listen(directory);
         } catch (IOException error) {
@@ -42,6 +50,10 @@ public final class Agent implements ClientModInitializer {
     }
 
     private static void end(String result) {
+        if (siteAction != null) siteAction.release();
+        siteAction = null;
+        if (placement != null) placement.release();
+        placement = null;
         if (farm != null) farm.release();
         farm = null;
         route = null;
@@ -57,18 +69,35 @@ public final class Agent implements ClientModInitializer {
         return drive;
     }
 
-    public static boolean digging() {
-        return farm != null && farm.digging;
+    public static boolean holdAttack(Minecraft mc) {
+        if (owner == null || owner != mc.player || !ready(mc) || manual(mc)
+            || !(mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit)
+            || hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK) return false;
+        return (farm != null && farm.holdAttack(hit)) || (siteAction != null && siteAction.holdAttack(hit));
     }
 
     private static boolean ready(Minecraft mc) {
         return mc.player != null && mc.level != null && mc.player.isAlive()
-            && (mc.hasSingleplayerServer() || allowMultiplayer)
+            && mc.getConnection() != null
             && mc.gui.screen() == null && mc.gui.overlay() == null && !mc.isPaused()
             && !mc.player.isPassenger() && !mc.player.isSpectator();
     }
 
     public static void tick(Minecraft mc) {
+        if (!noticeShown && mc.isGameLoadFinished() && mc.gui.overlay() == null) {
+            SystemToast.add(mc.gui.toastManager(), new SystemToast.SystemToastId(12000L),
+                Component.literal("Movement Agent · Follow server rules"),
+                Component.literal("You risk a ban. Use at your own risk."));
+            noticeShown = true;
+        }
+        if (sessionOwner != mc.player || sessionLevel != mc.level || sessionConnection != mc.getConnection()) {
+            if (owner != null) end("world changed");
+            preview = null;
+            sessionOwner = mc.player;
+            sessionLevel = mc.level;
+            sessionConnection = mc.getConnection();
+            session = java.util.UUID.randomUUID().toString();
+        }
         if (preview != null && (!ready(mc) || preview.expired(mc.player))) preview = null;
         if (owner != null && (owner != mc.player || !ready(mc))) end("interrupted");
         var request = Bridge.pending.getAndSet(null);
@@ -85,11 +114,83 @@ public final class Agent implements ClientModInitializer {
     private static Object handle(Minecraft mc, Bridge.Command cmd) {
         if ("stop".equals(cmd.action())) end("stopped");
         if (!ready(mc)) return Map.of("ready", false, "busy", false,
-            "reason", "Join a permitted world, close menus and resume play");
+            "reason", "Join a world, close menus and resume play");
         LocalPlayer p = mc.player;
         if ("status".equals(cmd.action()) || "stop".equals(cmd.action())) return snapshot(mc);
         if (owner != null) return Map.of("error", "busy, stop first");
+        if (cmd.session() != null && (!cmd.session().equals(session) || !Placement.allowed(mc)))
+            return Map.of("error", "world changed");
         if (!p.onGround() || p.getAbilities().flying) return Map.of("error", "stand on solid ground");
+        if ("drops".equals(cmd.action())) {
+            double radius = cmd.blocks();
+            if (!(radius >= 1 && radius <= 32)) return Map.of("error","invalid radius");
+            var registry = net.minecraft.core.registries.BuiltInRegistries.ITEM;
+            var item = registry.getOptional(net.minecraft.resources.Identifier.parse(cmd.block())).orElseThrow();
+            var samples = new java.util.ArrayList<int[]>();
+            int total = 0, stacks = 0;
+            for (var entity : mc.level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    p.getBoundingBox().inflate(radius))) {
+                var stack = entity.getItem();
+                if (!entity.isAlive() || !stack.is(item) || entity.distanceToSqr(p) > radius * radius) continue;
+                total += stack.getCount();
+                ++stacks;
+                if (samples.size() < 96) samples.add(new int[]{
+                    entity.getBlockX(), entity.getBlockY(), entity.getBlockZ(), stack.getCount()});
+            }
+            return Map.of("session",session,"item",cmd.block(),"total",total,"stacks",stacks,
+                "positions",samples,"truncated",stacks > samples.size());
+        }
+        if ("supplies".equals(cmd.action())) {
+            var items = new java.util.ArrayList<Object>();
+            for (int i=0; i<36; ++i) {
+                var stack = p.getInventory().getItem(i);
+                if (!stack.isEmpty()) items.add(Map.of("slot", i, "count", stack.getCount(), "item",
+                    net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()));
+            }
+            return Map.of("session",session,"items",items);
+        }
+        if ("equip".equals(cmd.action())) {
+            int from = (int)cmd.x(), to = (int)cmd.y();
+            if (!session.equals(cmd.session()) || from < 9 || from >= 36 || to < 0 || to >= 9
+                || !p.inventoryMenu.getCarried().isEmpty()) return Map.of("error","invalid swap");
+            var item = p.getInventory().getItem(from);
+            if (item.isEmpty() || !net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item.getItem())
+                    .toString().equals(cmd.block())) return Map.of("error","source changed");
+            mc.gameMode.handleContainerInput(p.inventoryMenu.containerId, from, to,
+                net.minecraft.world.inventory.ContainerInput.SWAP, p);
+            return Map.of("status","swap requested");
+        }
+        if (Set.of("step", "water", "recover_dirt", "remove", "open_barrel").contains(cmd.action())) {
+            if (!session.equals(cmd.session())) return Map.of("error", "world changed");
+            var action = new SiteAction(mc, cmd);
+            String issue = action.check();
+            if (issue != null) return Map.of("error", issue);
+            preview = null;
+            siteAction = action;
+            owner = p;
+            beginView(p);
+            ticks = 0;
+            status = cmd.action();
+            return snapshot(mc);
+        }
+        if ("inspect".equals(cmd.action()) || "place".equals(cmd.action())) {
+            if (!Placement.allowed(mc)) return Map.of("error",
+                "Block access unavailable. Check game mode and inventory.");
+            if ("inspect".equals(cmd.action())) return Placement.inspect(mc, cmd, session);
+            if (!session.equals(cmd.session())) return Map.of("error", "world changed");
+            Placement next = new Placement(mc, cmd);
+            if (next.matches()) return Map.of("status", "already placed");
+            String issue = next.check();
+            if (issue != null) return Map.of("error", issue, "stance",
+                issue.startsWith("need a reachable") ? next.approach() : Map.of());
+            preview = null;
+            placement = next;
+            owner = p;
+            beginView(p);
+            ticks = 0;
+            status = "lining up";
+            return snapshot(mc);
+        }
         if ("farm_plan".equals(cmd.action())) {
             preview = new Farm(mc, cmd);
             return preview.plan();
@@ -254,6 +355,21 @@ public final class Agent implements ClientModInitializer {
         drive = null;
         if (++ticks > 900) { end("timeout"); return; }
         if (manual(mc)) { end("manual input"); return; }
+        if (siteAction != null) {
+            String result = siteAction.tick(hand);
+            if (result != null) end(result);
+            else drive = siteAction.keys;
+            return;
+        }
+        if (placement != null) {
+            String result = placement.tick(hand);
+            if (result != null) end(result);
+            else {
+                drive = placement.keys();
+                status = placement.progress();
+            }
+            return;
+        }
         if (farm != null) {
             String result = farm.tick(hand);
             if (result != null) end(result);
@@ -328,7 +444,10 @@ public final class Agent implements ClientModInitializer {
             heading = travelYaw + Math.toDegrees(Math.atan2(lateral, lookAhead));
         }
         boolean sprint = pace.equals("sprint") && strides > 3 && left > 1.1;
-        drive = steer(mc, heading, pace.equals("sneak"), sprint, 1);
+        // At the end of a narrow walkway, inspect the remaining stride rather
+        // than rejecting a safe stop because the next square is a drop.
+        drive = steer(mc, heading, pace.equals("sneak"), sprint,
+            sprint || corner ? 1 : Math.clamp(left, .35, 1));
         if (drive == null) end("unsafe footing or obstruction");
     }
 
@@ -351,8 +470,18 @@ public final class Agent implements ClientModInitializer {
     static boolean clear(Minecraft mc, BlockPos pos) {
         var below = pos.below();
         var floor = mc.level.getBlockState(below);
-        return floor.isCollisionShapeFullBlock(mc.level, below) && !floor.is(Blocks.MAGMA_BLOCK)
-            && mc.level.getBlockState(pos).isAir() && mc.level.getBlockState(pos.above()).isAir();
+        // A top slab has the same walking height as a full block. Bottom
+        // slabs still require a half-height transition we don't model.
+        boolean levelSurface = floor.isCollisionShapeFullBlock(mc.level, below)
+            || floor.getBlock() instanceof SlabBlock && floor.getValue(SlabBlock.TYPE) == SlabType.TOP;
+        return levelSurface && !floor.is(Blocks.MAGMA_BLOCK)
+            && passable(mc, pos) && passable(mc, pos.above());
+    }
+
+    private static boolean passable(Minecraft mc, BlockPos pos) {
+        var block = mc.level.getBlockState(pos);
+        return block.isAir() || block.is(Blocks.SUGAR_CANE) || block.is(Blocks.TORCH)
+            || block.is(Blocks.REDSTONE_WIRE);
     }
 
     private static Object snapshot(Minecraft mc) {
@@ -374,6 +503,7 @@ public final class Agent implements ClientModInitializer {
         data.put("sprinting", p.isSprinting());
         data.put("view", mc.options.getCameraType().name());
         data.put("singleplayer", mc.hasSingleplayerServer());
+        data.put("building", Placement.allowed(mc));
         String[] map = new String[7];
         for (int z = -3; z <= 3; z++) {
             var row = new StringBuilder();
