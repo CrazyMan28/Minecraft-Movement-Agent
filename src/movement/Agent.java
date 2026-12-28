@@ -15,6 +15,7 @@ import net.minecraft.world.level.block.Blocks;
 
 public final class Agent implements ClientModInitializer {
     private static boolean allowMultiplayer;
+    private static BuildAccess buildAccess;
     private static LocalPlayer owner;
     private static Motion.Hand hand;
     private static long lastFrame;
@@ -33,11 +34,13 @@ public final class Agent implements ClientModInitializer {
     private static Placement placement;
     private static LocalPlayer sessionOwner;
     private static Object sessionLevel;
+    private static Object sessionConnection;
     private static String session;
 
     @Override public void onInitializeClient() {
         var directory = FabricLoader.getInstance().getConfigDir().resolve("movement-agent");
         allowMultiplayer = Files.isRegularFile(directory.resolve("allow-multiplayer"));
+        buildAccess = BuildAccess.load(directory);
         try {
             Bridge.listen(directory);
         } catch (IOException error) {
@@ -67,17 +70,29 @@ public final class Agent implements ClientModInitializer {
         return farm != null && farm.digging;
     }
 
+    static boolean buildingWorld(Minecraft mc) {
+        if (mc.getConnection() == null) return false;
+        if (buildAccess != null && buildAccess.allServers()) return true;
+        var local = mc.getSingleplayerServer();
+        if (local != null) return !local.isPublished();
+        var server = mc.getCurrentServer();
+        return server != null && buildAccess != null && buildAccess.allows(server.ip);
+    }
+
     private static boolean ready(Minecraft mc) {
         return mc.player != null && mc.level != null && mc.player.isAlive()
-            && (mc.hasSingleplayerServer() || allowMultiplayer)
+            && (mc.hasSingleplayerServer() || allowMultiplayer || buildingWorld(mc))
             && mc.gui.screen() == null && mc.gui.overlay() == null && !mc.isPaused()
             && !mc.player.isPassenger() && !mc.player.isSpectator();
     }
 
     public static void tick(Minecraft mc) {
-        if (sessionOwner != mc.player || sessionLevel != mc.level) {
+        if (sessionOwner != mc.player || sessionLevel != mc.level || sessionConnection != mc.getConnection()) {
+            if (owner != null) end("world changed");
+            preview = null;
             sessionOwner = mc.player;
             sessionLevel = mc.level;
+            sessionConnection = mc.getConnection();
             session = java.util.UUID.randomUUID().toString();
         }
         if (preview != null && (!ready(mc) || preview.expired(mc.player))) preview = null;
@@ -96,7 +111,9 @@ public final class Agent implements ClientModInitializer {
     private static Object handle(Minecraft mc, Bridge.Command cmd) {
         if ("stop".equals(cmd.action())) end("stopped");
         if (!ready(mc)) return Map.of("ready", false, "busy", false,
-            "reason", "Join a permitted world, close menus and resume play");
+            "reason", mc.player != null && !mc.hasSingleplayerServer() && !allowMultiplayer
+                    && !buildingWorld(mc) ? "Multiplayer control disabled for this server"
+                    : "Join a permitted world, close menus and resume play");
         LocalPlayer p = mc.player;
         if ("status".equals(cmd.action()) || "stop".equals(cmd.action())) return snapshot(mc);
         if (owner != null) return Map.of("error", "busy, stop first");
@@ -104,7 +121,8 @@ public final class Agent implements ClientModInitializer {
             return Map.of("error", "world changed");
         if (!p.onGround() || p.getAbilities().flying) return Map.of("error", "stand on solid ground");
         if ("inspect".equals(cmd.action()) || "place".equals(cmd.action())) {
-            if (!Placement.allowed(mc)) return Map.of("error", "private single-player world required");
+            if (!Placement.allowed(mc)) return Map.of("error",
+                "Block access unavailable. Check building-servers.txt, game mode and inventory.");
             if ("inspect".equals(cmd.action())) return Placement.inspect(mc, cmd, session);
             if (!session.equals(cmd.session())) return Map.of("error", "world changed");
             Placement next = new Placement(mc, cmd);
@@ -413,6 +431,7 @@ public final class Agent implements ClientModInitializer {
         data.put("sprinting", p.isSprinting());
         data.put("view", mc.options.getCameraType().name());
         data.put("singleplayer", mc.hasSingleplayerServer());
+        data.put("building", Placement.allowed(mc));
         String[] map = new String[7];
         for (int z = -3; z <= 3; z++) {
             var row = new StringBuilder();

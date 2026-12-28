@@ -97,8 +97,7 @@ final class Farm {
     }
 
     private boolean safePlayer() {
-        return mc.player == player && mc.getSingleplayerServer() != null
-            && !mc.getSingleplayerServer().isPublished() && mc.level.dimension() == Level.OVERWORLD
+        return mc.player == player && Agent.buildingWorld(mc) && mc.level.dimension() == Level.OVERWORLD
             && mc.gameMode.getPlayerMode() == GameType.SURVIVAL && player.onGround()
             && !player.isUsingItem() && player.blockPosition().getY() == stand.getY()
             && Math.abs(projection(facing)) < .47 && Math.abs(projection(right)) < 2.5;
@@ -138,7 +137,7 @@ final class Farm {
         if (!safePlayer() || player.getDeltaMovement().horizontalDistance() >= .015 ||
             (!resume && (facing != player.getDirection() || Math.abs(projection(right)) > .23
               || Math.abs(projection(facing)) > .23)))
-            return "Stand still on the work strip in private Overworld Survival";
+            return "Check building access and stand still on the work strip in Overworld Survival";
         if (!soil(center.below()) || !mc.level.getBlockState(center.above()).isAir()
             || !(soil(center) || resume && (done(steps.get(0)) || done(steps.get(1)))))
             return "Expected a dirt base with room for one water source";

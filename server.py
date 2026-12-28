@@ -110,7 +110,7 @@ def approach_block(x: int, y: int, z: int, distance: float = 2.4) -> dict:
 @mcp.tool()
 def plan_wheat_farm(resume: bool = False, x: int | None = None, y: int | None = None,
                     z: int | None = None, facing: Literal["north", "south", "east", "west"] | None = None) -> dict:
-    """Read-only preview for a 5x3 wheat patch ahead in private single-player Survival.
+    """Read-only preview for a 5x3 wheat patch ahead in a building-enabled Survival Overworld.
     Stand near the center of a block facing a cardinal direction. Report the footprint
     and required supplies before building. A plan expires after 60 seconds. For
     resume, use the original water block X/Y/Z and facing from the last preview.
@@ -139,7 +139,7 @@ running = False
 
 @mcp.tool()
 def inspect_block(x: int, y: int, z: int) -> dict:
-    """Read one loaded block within 64 blocks and available hotbar blocks in private single-player."""
+    """Read a loaded block within 64 blocks and hotbar blocks in a private or opted-in world."""
     return send("inspect", x=x, y=y, z=z)
 
 

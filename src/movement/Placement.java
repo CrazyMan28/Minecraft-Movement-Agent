@@ -39,7 +39,7 @@ final class Placement {
     private Vec3 point;
 
     static boolean allowed(Minecraft mc) {
-        return mc.getSingleplayerServer() != null && !mc.getSingleplayerServer().isPublished()
+        return Agent.buildingWorld(mc)
             && mc.gameMode != null && mc.player != null && !mc.player.isSpectator()
             && !mc.player.isUsingItem() && mc.player.containerMenu == mc.player.inventoryMenu;
     }
@@ -199,8 +199,10 @@ final class Placement {
         if (++ticks == 1) inventory.setSelectedSlot(selected);
         if (inventory.getSelectedSlot() != selected) return "item changed";
         if (wait > 0) {
-            if (++wait >= 5 && matches() && player.onGround()) return "complete";
-            return wait > 25 ? "unconfirmed placement" : null;
+            // Give a remote server time to correct a predicted local placement.
+            boolean remote = !mc.hasSingleplayerServer();
+            if (++wait >= (remote ? 12 : 5) && matches() && player.onGround()) return "complete";
+            return wait > (remote ? 60 : 25) ? "unconfirmed placement" : null;
         }
         if (!held(selected) || !mc.level.getBlockState(target).isAir()) return "site or item changed";
         var eye = player.getEyePosition();

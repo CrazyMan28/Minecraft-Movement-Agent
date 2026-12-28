@@ -29,6 +29,8 @@ jobs:
           python build.py --version "0.1.0-dev.${GITHUB_RUN_NUMBER}"
           javac -d build tests/MotionTest.java src/movement/Motion.java
           java -ea -cp build MotionTest
+          javac -d build tests/BuildAccessTest.java src/movement/BuildAccess.java
+          java -ea -cp build movement.BuildAccessTest
           python -m pip install -r requirements.txt
           python -m compileall -q server.py schematics.py live.py live_checks.py coop_checks.py
           python -m unittest discover -s tests -v
